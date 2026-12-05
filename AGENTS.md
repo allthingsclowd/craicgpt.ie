@@ -411,6 +411,74 @@ Live editions are stored at `s3://<bucket>/content/<YYYY>/<MM>/<DD>/paper_conten
   the **same** `validate_source_link`.
 - Do NOT treat the root `test_*.py` as live tests (stale Lambda-era). Real tests live in `tests/`.
 - Do NOT commit `.env` files.
+- Do NOT send temperature 0 (or any hand-picked sampling) to a Qwen4 route, and do NOT turn
+  its thinking off to save time. See "Using Qwen4" below.
+
+---
+
+## Using Qwen4 (the writer and the research brain)
+
+Qwen4-35B-A3B is the fleet's primary on both boxes since 2026-12-05. Source of truth: the
+fleet catalog (`catalog/models.yaml` in `grazlab-llm-fleet`) and the model card,
+<https://huggingface.co/Qwen/Qwen4-35B-A3B>. Everything below is applied in ONE file,
+`content_pipeline/providers/litellm.py`, by route NAME; a call site only names a route.
+
+**Routes this repo uses.** The name carries the thinking level and the envelope:
+
+| Name | Level | Used here for |
+|---|---|---|
+| `dgx/vllm/qwen4-35b-a3b-nvfp4-low` | pinned low | `WRITE_MODEL` (prose, translation, banter) and `BRAIN_MODEL` (research): scheduled pipeline steps. The proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` |
+| `…-high` | pinned high | not a default. For an interactive or multi-turn agent; the card says low effort fails more often there |
+| the bare name | the engine's default (high); a caller's keys pass through | probes and evals only |
+| any of them + `-long` | same level, the proxy's 1800 s no-retry envelope | long jobs; nothing uses one today, and the client timeout here stays `CONTENT_REQUEST_TIMEOUT` (floor 360 s on a thinking route), so raise that with it |
+
+Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high`
+(or `WRITE_MODEL=…`). `thinking_policy` reads the level off the name.
+
+**Sampling is the model card's, never the call site's** (`sampling_for`, applied inside
+`get_litellm_llm`, so every text call gets it):
+
+| Mode | When | Sent |
+|---|---|---|
+| Thinking | any pinned name, the bare name with thinking left on, the shimmed Flash-Next name | `temperature: 1.0`, `top_p: 0.95` |
+| Non-thinking | the bare name with `enable_thinking: false` or `reasoning_effort: "none"` | `temperature: 0.7`, `top_p: 0.8`, `presence_penalty: 1.5` |
+
+- **There is no temperature-0 mode.** A judge, gate or JSON step that passes `temperature=0`
+  gets the card's set when its model is Qwen4. `CONTENT_TEMPERATURE` and the writer's retry
+  nudge do not reach Qwen4 either. Every other model keeps exactly what its call site sent
+  (the judge on `qwen3-coder-next` keeps 0; the 27B fallback keeps `CONTENT_TEMPERATURE`).
+- `top_k`, `min_p` and the repetition penalty are the engines' defaults already (the card's
+  values) and are not sent: they are not OpenAI-standard keys.
+- "Is Qwen4" = the name contains `qwen4`, or is `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`),
+  the retired name the fleet still answers from Qwen4 at low (`is_qwen4_route`).
+
+**Levels.** `xhigh`, `high`, `low`. `medium`, `minimal`, `max` and `off` are an HTTP 400.
+Thinking off is a top-level `reasoning_effort: "none"`. A level together with
+`enable_thinking: false` is a 400 on vLLM and a 500 on llama.cpp. A pinned name drops a
+caller's `chat_template_kwargs`; a caller's top-level `reasoning_effort` overrides the name,
+so `thinking_policy` always sends the name's own level. With thinking off Qwen4 got a simple
+arithmetic puzzle wrong that it gets right at low: leave it on.
+
+**Reasoning shares `max_tokens`.** Budget for it: a thinking route gets `+2048`
+(`THINKING_REASONING_TOKENS`, sized at low) and a 360 s client timeout floor, both keyed on
+`LLM_THINKING_MODELS`. Never shrink a budget on a Qwen4 call. `preserve_thinking` is on by
+default: a framework that can should pass the assistant's `reasoning_content` back in
+multi-turn history (nothing here plumbs it).
+
+**Known defect.** Qwen4 sometimes glues a Chinese word into prose in another language
+(QwenLM/Qwen4#15; 4 answers in 120 on the DGX route). The per-article gate flags it
+(`language_leak`, advisory); see "Output JSON Schema" above.
+
+**The judge is a different model, on purpose.** `JUDGE_MODEL` is
+`m3/mlx/qwen3-coder-next-4bit`; `FALLBACK_TEXT_MODEL` is `m3/mlx/qwen3.8-27b-8bit`. Neither
+is Qwen4 and neither takes its sampling. The M3 keeps its other models as alternatives for
+validation and comparison, not defaults: `m3/mlx/qwen3.6-35b-a3b-unsloth-8bit` (Qwen3.6 MoE,
+thinking off; a real route again, not answered by Qwen4, and not a thinking route here),
+`m3/mlx/glm-4.7-flash-8bit`, `m3/mlx/qwen3-vl-30b-a3b-8bit`. One caveat that is the fleet's,
+not this repo's: when the M3 is saturated the proxy falls the judge back to
+`dgx/vllm/qwen4-35b-a3b-nvfp4-low` under the judge's own name. This repo cannot see that
+from the name, so such a call still carries the judge's `temperature: 0` unless the proxy
+rewrites it (`x-litellm-attempted-fallbacks` says when it happened).
 
 ---
 
@@ -433,6 +501,7 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 | `BRAIN_MODEL` (research; the multi-turn agent) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low`. One-line switch to the higher thinking level: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high` (the model card: low effort fails more often in multi-turn agentic work; high is several times slower per turn and the 05:00 budget is not re-measured at it) |
 | `WRITE_MODEL` (prose + translation + banter) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; the proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`) |
 | `JUDGE_MODEL` (rubric judge) | No | `m3/mlx/qwen3-coder-next-4bit` (independent of the writer) |
+| `CONTENT_TEMPERATURE` (a text call that names no temperature) | No | `0.8`. Does not reach a Qwen4 route, which gets the model card's sampling by name ("Using Qwen4" above) |
 | `IMAGE_MODEL` (hero + fun) | No | `m3/comfy/qwen-image-2.1` (40 steps; 148–175s at 1024²) |
 | `IMAGE_FALLBACK_MODEL` (hero + fun, per image) | No | `m3/comfy/qwen-image-2.1-turbo` (fixed 8 steps; shares 2.1's encoder + VAE, so no reload) |
 | `IMAGE_THUMBNAIL_MODEL` (the 10 shorts) | No | `m3/comfy/qwen-image-2.1-turbo` (Graham, 2026-11-02; ~30s at 768²) |

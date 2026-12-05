@@ -18,9 +18,12 @@ def get_litellm_llm(model, *, temperature=None, max_tokens=None, extra_body=None
         model=model,                              # e.g. "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
         base_url=content_cfg.litellm_base_url,    # the ONE proxy
         api_key=content_cfg.litellm_api_key,      # "sk-no-key-required" — LiteLLM accepts a dummy
-        temperature=content_cfg.temperature if temperature is None else temperature,
+        # Qwen4 route → the model card's sampling, whatever was asked for;
+        # any other model → the temperature the call site asked for.
+        **sampling_for(model, thinking=thinks(model, extra_body),
+                       temperature=content_cfg.temperature if temperature is None else temperature),
         max_tokens=content_cfg.max_tokens if max_tokens is None else max_tokens,
-        timeout=content_cfg.request_timeout,
+        timeout=request_timeout_for(model),
         max_retries=2,
         **({"extra_body": extra_body} if extra_body else {}),
     )
@@ -100,6 +103,12 @@ get_litellm_llm(model, max_tokens=max_tokens, extra_body=extra_body)
 On the fleet's pinned names (`…-low`, `…-high`) the route name IS the thinking level: the
 proxy drops a caller's `chat_template_kwargs` there, so `thinking_policy` never sends a
 `reasoning_effort` that disagrees with the name.
+
+Sampling is the second per-model quirk, and it lives in the same file. Qwen4's model card
+gives two sampling sets and no temperature-0 mode, so `get_litellm_llm` sends a Qwen4 route
+the card's set whatever the call site asked for (`sampling_for`: temperature 1.0 / top_p 0.95
+when thinking; 0.7 / 0.8 / presence_penalty 1.5 when not). Every other model keeps the
+temperature its call site passed: the judge's 0, the fallback's configured 0.8.
 
 This is the v3 analogue of v2's `convert_system_message_to_human=True` Gemini quirk — a
 single place to encode "what this particular model needs", without leaking it into the

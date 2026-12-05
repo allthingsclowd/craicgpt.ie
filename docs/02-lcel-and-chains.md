@@ -47,6 +47,8 @@ The writers want JSON (`{"headliner": …, "subarticles": […], "shorts": […]
 models are *mostly* good at it but not perfectly. So the harness asks for compact JSON in
 the prompt and parses it **leniently** — and if the model returns something unparseable it
 **re-samples** (a few times, temperature-nudged) rather than failing the whole edition.
+(On a Qwen4 route the nudge is moot: the provider sends the model card's sampling,
+temperature 1.0, on every sample. See "Using Qwen4" in `AGENTS.md`.)
 
 ```python
 # content_pipeline/generate/writer.py  (simplified)
