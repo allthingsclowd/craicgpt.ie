@@ -351,12 +351,20 @@ show and the TL;DR both top & tail with our own **80s call-sign jingle** (Apple 
 instruments, bounced offline); `podcast_tldr` is a deterministic, word-budgeted **<180s** two-voice headline bulletin.
 
 Any article may also carry an additive, optional **`_qc`** marker
-(`{"flag": "fabrication"|"dead_link", "reason": "...", "by": "per-article gate"}`). The per-article
+(`{"flag": "fabrication"|"dead_link"|"language_leak", "reason": "...", "by": "per-article gate"}`). The per-article
 gate (`agent/article_review.py::auto_remediate`) is **advisory** (2026-06-19): it never drops an
 article or hard-holds the edition — it stamps a flagged story with `_qc`, the edition publishes, the
 frontend renders a **quality-control warning banner** (`main.js::qcStamp` + `.qc-stamp`), and a
 `warn`/`flagged` ops event (`notifications.notify_flagged`) puts it in Graham's 08:00 digest to spot-check. This replaced the old promote-then-floor
 hard-hold that blacked out the whole multilingual edition over one fabricated headliner.
+
+`language_leak` (2026-12-05) is the deterministic third flag: Qwen4, the writer, sometimes glues
+a Chinese word into prose in another language (`Warmwasser制备`; QwenLM/Qwen4#15, 4 answers in
+120 on the DGX route). `article_review.language_leaks` flags an article whose title, standfirst
+or body has a Han ideograph touching a Latin letter. English is checked inside `auto_remediate`;
+each translation (never re-judged) by `stamp_language_leaks` in `cli.cmd_run`, which also adds the
+words to that language's `translation_degraded` event. Japanese is skipped: Han beside Latin is
+ordinary there. Not covered: the editor's brief, the About page, the podcast banter.
 
 Counts (resolved): **1 headliner + 2 subarticles + 10 shorts** (AI) + **up to 5 fun**
 — all 18 illustrated. 

@@ -167,3 +167,85 @@ def test_fabrication_outranks_dead_link_on_same_ref():
     out = ar.auto_remediate(_full(), link_ok=lambda u: u != "https://x/s0",
                             grade=_grade(["ai.subarticles.0"]))
     assert out["paper"]["ai"]["subarticles"][0]["_qc"]["flag"] == "fabrication"
+
+
+# ── language leak: a Chinese word glued into non-Chinese prose (QwenLM/Qwen4#15) ──
+# Deterministic, no judge. The three leaked words are the ones the fleet measured on the
+# Qwen4 route on 2026-12-05.
+
+def test_glued_han_words_finds_the_measured_leaks():
+    assert ar.glued_han_words("Die Warmwasser制备 ist teuer.") == ["Warmwasser制备"]
+    assert ar.glued_han_words("Todas esas隆 cosas") == ["esas隆"]
+    assert ar.glued_han_words("le messager编码 arrive, café日 aussi") == ["messager编码", "café日"]
+
+
+def test_glued_han_words_passes_a_chinese_name_quoted_on_its_own():
+    # Legitimate copy on an AI desk: the Han stands apart from the Latin.
+    assert ar.glued_han_words("DeepSeek (深度求索) ships a model") == []
+    assert ar.glued_han_words("Tongyi 通义 Qianwen, in 2026年") == []
+    assert ar.glued_han_words("plain English, naïve café") == []
+    assert ar.glued_han_words(None) == []
+
+
+def test_gate_flags_a_leaking_article_and_still_publishes():
+    p = _full()
+    p["ai"]["shorts"][3]["body"] = "A heat pump makes Warmwasser制备 cheap."
+    out = ar.auto_remediate(p, link_ok=lambda u: True, grade=_grade([]))
+    assert out["action"] == "publish"
+    assert out["flagged"] == ["ai.shorts.3"]
+    qc = out["paper"]["ai"]["shorts"][3]["_qc"]
+    assert qc["flag"] == "language_leak" and "Warmwasser制备" in qc["reason"]
+    assert len(out["paper"]["ai"]["shorts"]) == 9             # NOT dropped
+    assert "language_leak" in out["reasons"][0]
+
+
+def test_leak_is_found_in_title_and_standfirst_too():
+    p = _full()
+    p["ai"]["headliner"]["standfirst"] = "Todas esas隆 cosas"
+    p["fun"][0]["title"] = "Le messager编码"
+    assert ar.language_leaks(p) == {"ai.headliner": ["esas隆"], "fun.0": ["messager编码"]}
+
+
+def test_dead_link_and_fabrication_outrank_a_leak_on_the_same_article():
+    p = _full()
+    p["ai"]["subarticles"][0]["body"] = "esas隆"
+    p["ai"]["subarticles"][1]["body"] = "esas隆"
+    out = ar.auto_remediate(p, link_ok=lambda u: u != "https://x/s0",
+                            grade=_grade(["ai.subarticles.1"]))
+    assert out["paper"]["ai"]["subarticles"][0]["_qc"]["flag"] == "dead_link"
+    assert out["paper"]["ai"]["subarticles"][1]["_qc"]["flag"] == "fabrication"
+
+
+def test_japanese_edition_is_never_checked():
+    # Han beside Latin is ordinary Japanese ("AI技術"); the check would flag every line.
+    p = _full()
+    p["ai"]["headliner"]["body"] = "AI技術の進歩"
+    assert ar.language_leaks(p, "ja") == {}
+    p["edition"]["language"] = "ja"
+    assert ar.language_leaks(p) == {}
+    assert ar.language_leaks(p, "de") == {"ai.headliner": ["AI技術の進歩"]}
+
+
+def test_translation_is_stamped_on_its_own_text_not_on_english_stamps():
+    # A translation is a copy of the English paper: it inherits English's stamps.
+    p = _full()
+    p["edition"]["language"] = "de"
+    p["ai"]["shorts"][0]["_qc"] = {"flag": "language_leak", "reason": "English leak",
+                                   "by": "per-article gate"}       # clean in German
+    p["ai"]["shorts"][1]["_qc"] = {"flag": "fabrication", "reason": "invented",
+                                   "by": "per-article gate"}       # about the STORY: kept
+    p["ai"]["shorts"][1]["body"] = "Die Warmwasser制备"
+    p["ai"]["shorts"][2]["body"] = "Die Warmwasser制备 ist teuer"
+    leaks = ar.stamp_language_leaks(p, "de")
+    assert leaks == {"ai.shorts.1": ["Warmwasser制备"], "ai.shorts.2": ["Warmwasser制备"]}
+    assert "_qc" not in p["ai"]["shorts"][0]
+    assert p["ai"]["shorts"][1]["_qc"]["flag"] == "fabrication"
+    assert p["ai"]["shorts"][2]["_qc"]["flag"] == "language_leak"
+    assert ar.describe_leaks(leaks) == (
+        "stray Chinese text in ai.shorts.1 (Warmwasser制备), ai.shorts.2 (Warmwasser制备)")
+
+
+def test_clean_translation_gets_no_stamp_and_no_report():
+    p = _full()
+    assert ar.stamp_language_leaks(p, "fr") == {}
+    assert ar.qc_flags(p) == {}

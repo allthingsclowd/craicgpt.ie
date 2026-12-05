@@ -285,6 +285,10 @@ def cmd_run(args) -> int:
         #    is staged locally so the narrate step + gate can promote it. Best-effort per
         #    language — a failure drops that language for the day; English still stands.
         from content_pipeline.agent import review as _review
+        from content_pipeline.agent.article_review import (
+            describe_leaks,
+            stamp_language_leaks,
+        )
         from content_pipeline.generate.translate import (
             MIN_TRANSLATION_COVERAGE,
             translate_paper,
@@ -320,6 +324,15 @@ def cmd_run(args) -> int:
                     # Written since the sections were introduced, but read by nothing
                     # until now — a per-section fall-back to English went unreported.
                     degraded[lang] = f"sections kept English: {', '.join(holds)}"
+                # The Qwen4 writer sometimes glues a Chinese word into the prose
+                # (QwenLM/Qwen4#15), and a translation is judged by nothing else. Stamp
+                # each leaking article (the UI shows the QC banner) and report it; like
+                # every other flag it is ADVISORY, so the language still publishes.
+                leaks = stamp_language_leaks(translated, lang)
+                if leaks:
+                    note = describe_leaks(leaks)
+                    logging.warning("[cli] %s translation: %s", lang, note)
+                    degraded[lang] = "; ".join(filter(None, [degraded.get(lang), note]))
                 tkey = publish_paper(copy.deepcopy(translated), date_iso, live=False, language=lang)
                 with open(_draft_path(date_iso, lang), "w", encoding="utf-8") as fh:
                     json.dump(translated, fh, indent=2, ensure_ascii=False)
