@@ -71,7 +71,8 @@ logger = logging.getLogger(__name__)
 #
 # Every one of those names is a thinking route, so whichever one an env file picks gets
 # the reasoning headroom and the longer timeout below. Leave a name out and it silently
-# loses both, and is sent `enable_thinking: false` as well.
+# loses both; the writer, the translator and the article judge would also send it
+# `enable_thinking: false` (the agent loops, brain and rubric judge, send no flag).
 THINKING_REASONING_TOKENS = 2048
 _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
 # TRANSITIONAL: Flash-Next's retired name. The fleet still answers it (from Qwen4, at
@@ -80,16 +81,18 @@ _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kx
 # runs: the code lands before the env moves. Delete this entry once the env names a
 # Qwen4 route.
 _RETIRED_THINKING_ROUTES = ("dgx/vllm/qwen3.8-flash-next-fp4",)
+# The levels the fleet pins by route name (Qwen4 also takes `xhigh`; no route pins it).
+_PINNED_EFFORTS = ("high", "low")
+# The suffix of a route's twin on the proxy's 1800 s, no-retry envelope.
+_LONG_SUFFIX = "-long"
 _DEFAULT_THINKING_MODELS = ",".join(
     [f"{base}{level}{envelope}"
      for base in _QWEN4_ROUTES
-     for level in ("", "-high", "-low")
-     for envelope in ("", "-long")]
-    + [f"{base}{envelope}" for base in _RETIRED_THINKING_ROUTES for envelope in ("", "-long")]
+     for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
+     for envelope in ("", _LONG_SUFFIX)]
+    + [f"{base}{envelope}" for base in _RETIRED_THINKING_ROUTES for envelope in ("", _LONG_SUFFIX)]
 )
 
-# The levels the fleet pins by route name (Qwen4 also takes `xhigh`; no route pins it).
-_PINNED_EFFORTS = ("high", "low")
 # The level sent to a thinking route whose name pins none: what Flash-Next ran at.
 _UNPINNED_EFFORT = "low"
 
@@ -116,7 +119,7 @@ def thinking_models() -> frozenset[str]:
 def pinned_effort(model: str) -> Optional[str]:
     """The thinking level a route NAME pins (``…-high``, ``…-low``, with or without the
     ``-long`` envelope suffix), or None for a name that pins none."""
-    name = model[: -len("-long")] if model.endswith("-long") else model
+    name = model.removesuffix(_LONG_SUFFIX)
     for effort in _PINNED_EFFORTS:
         if name.endswith(f"-{effort}"):
             return effort

@@ -66,7 +66,7 @@ class ContentConfig:
     #
     # A route named here must also be in providers/litellm.py's thinking set
     # (LLM_THINKING_MODELS), or it loses its reasoning headroom and its longer timeout
-    # (tests/test_thinking_policy.py checks the defaults).
+    # (tests/test_thinking_policy.py checks these two defaults, with the env cleared).
     #
     # KNOWN DEFECT (QwenLM/Qwen4#15): Qwen4 now and then glues a Chinese word into prose
     # in another language (4 answers in 120 on this route, fleet catalog 2026-12-05;
