@@ -87,7 +87,7 @@ class Gag:
         return bool(self.gag)
 
 # NOTE ON NEGATION: the "do not" rules below are FINE here. This is a text-to-text LLM call
-# (Qwen3.8), which handles negation normally. Do NOT copy this style into the image prompt in
+# (Qwen4), which handles negation normally. Do NOT copy this style into the image prompt in
 # image_styles.py — FLUX's Mistral encoder read negation as things to DRAW, and every fragment
 # on that side stays phrased positively on Qwen-Image 2.1 too. Two different models, two different
 # rules; conflating them is what produced a nine-NO text ban that summoned a "STOP" sign.

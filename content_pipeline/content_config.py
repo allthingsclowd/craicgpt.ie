@@ -9,7 +9,7 @@ TUTORIAL: One integration point, many models
 ---------------------------------------------
 Everything routes through the grazlab **LiteLLM proxy**, which speaks the
 OpenAI wire format for both chat *and* image generation. So the whole fleet —
-Qwen3.8 on the DGX Spark, Qwen3-Coder-Next as the independent judge, a cross-box
+Qwen4 on the DGX Spark, Qwen3-Coder-Next as the independent judge, a cross-box
 M3 fallback, Qwen-Image 2.1 (+ its Turbo) for images — is reachable by changing a single ``model``
 string. We never hard-code an engine URL; we name a route and let LiteLLM place it
 on the right box.
@@ -57,20 +57,39 @@ class ContentConfig:
     # live call to a route that no longer exists. Check them against
     # `GET /v1/models` when the fleet changes; a dead route here does not fail fast.
     #
-    # The *writing* model — generates the article prose. Qwen3.8-Flash-Next on the
-    # DGX (vLLM; MoE, 125B total / 6B active, NVFP4 QAD checkpoint, native 262144
-    # context), matching what /etc/craicgpt.env sets in production.
+    # The *writing* model — generates the article prose. Qwen4-35B-A3B on the DGX (vLLM;
+    # MoE, 35B total / 3B active, a third-party NVFP4 quant, served at 262144 context),
+    # the fleet's primary since 2026-12-05. The `-low` suffix pins the thinking level in
+    # the route NAME: low is what every call here ran at on Flash-Next, so the pipeline's
+    # latency budgets carry over. The proxy falls this name back to the same model on
+    # the M3 (m3/llamacpp/qwen4-35b-a3b-q8kxl-low) before FALLBACK_TEXT_MODEL is tried.
+    #
+    # A route named here must also be in providers/litellm.py's thinking set
+    # (LLM_THINKING_MODELS), or it loses its reasoning headroom and its longer timeout
+    # (tests/test_thinking_policy.py checks the defaults).
+    #
+    # KNOWN DEFECT (QwenLM/Qwen4#15): Qwen4 now and then glues a Chinese word into prose
+    # in another language (4 answers in 120 on this route, fleet catalog 2026-12-05;
+    # Flash-Next leaked none). agent/article_review.py flags it per article.
     write_model: str = field(
         default_factory=lambda: os.getenv(
-            "WRITE_MODEL", "dgx/vllm/qwen3.8-flash-next-fp4"
+            "WRITE_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
         )
     )
     # The *research brain* — drives the agentic websearch/curation tool loop.
     # Needs reliable tool-calling; the DGX vLLM route is confirmed tool-calling
     # capable. The fallback wrapper covers it being down.
+    #
+    # LOW vs HIGH. This is the one multi-turn, tool-using agent in the pipeline, and
+    # Qwen4's model card says lower effort fails more often in multi-turn agentic work.
+    # It stays on `-low` because that is the level the research phase ran at and was
+    # budgeted for; `-high` is several times slower per turn and nobody has re-measured
+    # the 05:00 run at it. TO SWITCH (no code edit): one line in /etc/craicgpt.env,
+    #   BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high
+    # thinking_policy reads the level off the name, so nothing else changes.
     brain_model: str = field(
         default_factory=lambda: os.getenv(
-            "BRAIN_MODEL", "dgx/vllm/qwen3.8-flash-next-fp4"
+            "BRAIN_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
         )
     )
     # The image routes — Qwen-Image 2.1 and its 8-step Turbo sibling, both ComfyUI on the
@@ -201,8 +220,14 @@ class ContentConfig:
     # invisible until the day it is needed. Silence is not compatibility: re-run that
     # comparison before pointing this at any new route.
     #
-    # The 3.8 route is also the writer's own cross-engine sibling (same weights, MLX
-    # instead of vLLM/NVFP4), which is what makes it a meaningful second opinion.
+    # Since 2026-12-05 this is a DIFFERENT model from the writer (Qwen3.8-27B on MLX; the
+    # writer is Qwen4-35B-A3B), and the second net, not the first: the proxy already
+    # falls the writer's route back to Qwen4 on the M3.
+    #
+    # ONE variable, TWO roles: it is also the fallback of both judges
+    # (rubric_review.grade_edition, article_review.grade_articles). A judge must not
+    # fall back onto the writer's model, so do NOT point this at a Qwen4 route without
+    # first giving the judges a fallback of their own.
     fallback_text_model: str = field(
         default_factory=lambda: os.getenv(
             "FALLBACK_TEXT_MODEL", "m3/mlx/qwen3.8-27b-8bit"
@@ -214,7 +239,7 @@ class ContentConfig:
     # drive the RubricMiddleware reviewer-agent loop to a clean stop.
     #
     # LIVE (2026-06-07): an INDEPENDENT local judge — qwen3-coder-next (Qwen3-Coder-Next
-    # 80B-A3B, 4-bit) on the M3 (:8087), a DIFFERENT family from the writer's Qwen3.8, so it
+    # 80B-A3B, 4-bit) on the M3 (:8087), a DIFFERENT family from the writer's Qwen4, so it
     # is a genuine second opinion (not the author marking its own homework). Validated by
     # TERMINATION on a real edition (~2 calls / ~7s; discriminates a broken edition → HOLD).
     # The earlier 12B gemma path is DEAD — a 12B can't terminate the deepagents reviewer loop
@@ -239,9 +264,9 @@ class ContentConfig:
         default_factory=lambda: int(os.getenv("CONTENT_MAX_TOKENS", "4096"))
     )
     # Summarise the running history once it crosses this many input tokens, to
-    # keep long research loops under the model's context window (DGX Qwen3.8 is
-    # served at 131k of a native 262k; 60k leaves comfortable headroom for the next
-    # prompt + output).
+    # keep long research loops under the model's context window (both Qwen4 primaries
+    # are served at 262144; 60k was set under the previous 131k route and still leaves
+    # comfortable headroom for the next prompt + output).
     summarize_at_tokens: int = field(
         default_factory=lambda: int(os.getenv("CONTENT_SUMMARIZE_AT_TOKENS", "60000"))
     )

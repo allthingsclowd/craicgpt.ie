@@ -1,9 +1,11 @@
-"""Per-route thinking policy (2026-11-03).
+"""Per-route thinking policy (2026-11-03; Qwen4 route names 2026-12-05).
 
 Flash-Next (dgx/vllm/qwen3.8-flash-next-fp4) dropped digits from identifiers with
 thinking OFF ("CVE-2026-20002" → "CVE-20002", 3/3) and was right 3/3 at low-effort
-thinking. These pin that the policy turns thinking on ONLY for that route, and that
-every writer / translate / judge / brain call site routes through it.
+thinking. These pin that the policy turns thinking on ONLY for the thinking routes
+(now the Qwen4 primaries, plus Flash-Next's retired name while the fleet still answers
+it), that the level follows a pinned route NAME, and that every writer / translate /
+judge / brain call site routes through it.
 """
 
 import pytest
@@ -17,9 +19,14 @@ from content_pipeline.providers.litellm import (
     thinking_policy,
 )
 
-FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
+# The writer + brain route. The constant keeps its old name: it is still "the thinking
+# route every call site is checked against".
+FLASH = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+RETIRED_FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
+QWEN4_BASES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
 OTHER = "m3/mlx/qwen3.8-27b-8bit"
 ON = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "low"}
+ON_HIGH = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "high"}
 OFF = {"chat_template_kwargs": {"enable_thinking": False}}
 
 
@@ -53,6 +60,69 @@ def test_flash_next_thinks_low_with_room_for_the_reasoning():
     assert body == ON
     assert tokens == 6000 + THINKING_REASONING_TOKENS
     assert thinking_policy(FLASH + "-long", 10)[0] == ON
+
+
+def test_the_configured_writer_and_brain_are_thinking_routes():
+    # The headroom and the longer timeout hang off the route NAME. A default that is
+    # not in the default thinking set would lose both without any error.
+    from content_pipeline.content_config import ContentConfig
+    from content_pipeline.providers.litellm import thinking_models
+
+    cfg = ContentConfig()
+    assert cfg.write_model in thinking_models()
+    assert cfg.brain_model in thinking_models()
+
+
+def test_every_qwen4_route_name_is_a_thinking_route():
+    # Base, -high, -low, each with its -long twin, on both boxes: whichever name an env
+    # file picks, it gets the reasoning headroom and the >= 360 s timeout.
+    for base in QWEN4_BASES:
+        for level in ("", "-high", "-low"):
+            for envelope in ("", "-long"):
+                name = f"{base}{level}{envelope}"
+                body, tokens = thinking_policy(name, 100)
+                assert body["chat_template_kwargs"] == {"enable_thinking": True}, name
+                assert tokens == 100 + THINKING_REASONING_TOKENS, name
+                assert request_timeout_for(name) >= THINKING_MIN_TIMEOUT_S, name
+
+
+def test_the_level_follows_a_pinned_route_name():
+    # On a pinned name the fleet proxy drops chat_template_kwargs and the name decides
+    # the level, but a top-level reasoning_effort would still override it: so the one
+    # we send must never contradict the name. Un-pinned names keep this repo's "low".
+    for base in QWEN4_BASES:
+        assert thinking_policy(f"{base}-high", 10)[0] == ON_HIGH
+        assert thinking_policy(f"{base}-high-long", 10)[0] == ON_HIGH
+        assert thinking_policy(f"{base}-low", 10)[0] == ON
+        assert thinking_policy(f"{base}-low-long", 10)[0] == ON
+        assert thinking_policy(base, 10)[0] == ON
+        assert thinking_policy(f"{base}-long", 10)[0] == ON
+
+
+def test_brain_on_the_high_route_is_one_env_line(monkeypatch):
+    # BRAIN_MODEL=…-high is the documented switch for the multi-turn research agent.
+    from content_pipeline.agent import editor_in_chief
+
+    high = "dgx/vllm/qwen4-35b-a3b-nvfp4-high"
+    monkeypatch.setenv("BRAIN_MODEL", high)
+    from content_pipeline.content_config import ContentConfig
+
+    assert ContentConfig().brain_model == high
+    calls = []
+    monkeypatch.setattr(editor_in_chief, "get_litellm_llm",
+                        lambda model, **kw: calls.append((model, kw)))
+    editor_in_chief.build_brain(high)
+    assert calls[0][1]["extra_body"] == ON_HIGH
+    assert calls[0][1]["max_tokens"] > THINKING_REASONING_TOKENS
+
+
+def test_retired_flash_next_name_still_thinks_low_while_the_fleet_answers_it():
+    # TRANSITIONAL. /etc/craicgpt.env on .75 sets the route itself and every task pulls
+    # this branch before it runs, so the code lands before the env moves. The fleet
+    # answers the old name from Qwen4 at low; it keeps its headroom and timeout until then.
+    assert thinking_policy(RETIRED_FLASH, 10) == (ON, 10 + THINKING_REASONING_TOKENS)
+    assert thinking_policy(RETIRED_FLASH + "-long", 10)[0] == ON
+    assert request_timeout_for(RETIRED_FLASH) >= THINKING_MIN_TIMEOUT_S
 
 
 def test_other_routes_keep_thinking_off():

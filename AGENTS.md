@@ -97,7 +97,7 @@ run_edition (content_pipeline/agent/editor_in_chief.py)
    │
    ├─ 3. WRITE (deterministic) — generate/writer.py turns candidates into prose
    │      (AI section in one JSON call; each fun story in Graham's voice, crediting
-   │      the creator). LiteLLM brain/writer = DGX Qwen3.8-Flash-Next NVFP4, M3 cross-box fallback.
+   │      the creator). LiteLLM brain/writer = DGX Qwen4-35B-A3B NVFP4 (`-low`), M3 cross-box fallback.
    │      MOTO items carry a hard "this is a BIKE, never a car" constraint + a
    │      car-noun check with ONE re-write (writer.car_words_in).
    │      _snap_ai_sources forces every written source_url onto a validated candidate.
@@ -418,8 +418,8 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 |----------|----------|---------|
 | `LITELLM_BASE_URL` | No | `https://llm.grazlab.thescriptingpaddy.com/v1` |
 | `LITELLM_API_KEY` | No | `sk-no-key-required` |
-| `BRAIN_MODEL` (research) | No | `dgx/vllm/qwen3.8-flash-next-fp4` |
-| `WRITE_MODEL` (prose) | No | `dgx/vllm/qwen3.8-flash-next-fp4` |
+| `BRAIN_MODEL` (research; the multi-turn agent) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low`. One-line switch to the higher thinking level: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high` (the model card: low effort fails more often in multi-turn agentic work; high is several times slower per turn and the 05:00 budget is not re-measured at it) |
+| `WRITE_MODEL` (prose + translation + banter) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; the proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`) |
 | `JUDGE_MODEL` (rubric judge) | No | `m3/mlx/qwen3-coder-next-4bit` (independent of the writer) |
 | `IMAGE_MODEL` (hero + fun) | No | `m3/comfy/qwen-image-2.1` (40 steps; 148–175s at 1024²) |
 | `IMAGE_FALLBACK_MODEL` (hero + fun, per image) | No | `m3/comfy/qwen-image-2.1-turbo` (fixed 8 steps; shares 2.1's encoder + VAE, so no reload) |
@@ -435,8 +435,8 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 | `ENABLE_NARRATION` | No | `true` |
 | `CRAICGPT_LANGUAGES` (multi-lingual: the daily set) | No | `en,de,es,it,ja,fr` |
 | `CRAICGPT_SOURCE_LANGUAGE` (always generated natively; the rest are translations) | No | `en` |
-| `FALLBACK_TEXT_MODEL` (local cross-box) | No | `m3/mlx/qwen3.8-27b-8bit` (MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error) |
-| `LLM_THINKING_MODELS` (routes that think at `reasoning_effort: low`; all others send `enable_thinking: false`) | No | `dgx/vllm/qwen3.8-flash-next-fp4,dgx/vllm/qwen3.8-flash-next-fp4-long` — Flash-Next mangles identifiers with thinking off (`providers/litellm.thinking_policy`); `""` = none. A thinking route also gets a ≥360 s client timeout |
+| `FALLBACK_TEXT_MODEL` (local cross-box; the writer's AND both judges' fallback) | No | `m3/mlx/qwen3.8-27b-8bit` (MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error). Do not point it at a Qwen4 route: a judge must not fall back onto the writer's model |
+| `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 name: `dgx/vllm/qwen4-35b-a3b-nvfp4` and `m3/llamacpp/qwen4-35b-a3b-q8kxl`, each bare, `-high` and `-low`, each with its `-long` twin; plus the retired `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`) while the fleet still answers it. The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both |
 | `SERPER_API_KEY` | Yes (web_search) | — |
 | `MIN_AI_SOURCES` (hard floor) / `MIN_FUN_SOURCES` (target only since 2026-06-11) | No | `11` / `4` |
 | `AI_FEED_HOURS` | No | `48` |
@@ -466,6 +466,15 @@ The autonomous schedule (`craicgpt_daily_0500` @05:00 generate-and-judge,
 `craicgpt_publish_gate_poll` @06–08, UTC) does the rest — the rubric judge now runs
 **in-pipeline** at generation time, so the old agent-VM `craicgpt-review.timer` is retired.
 The daily workflow `craicgpt_daily_content` (v3) chains **generate → narrate → gate**.
+
+### Text routes in prod (Qwen4, 2026-12-05) — the env moves AFTER the merge
+
+Qwen4-35B-A3B replaced Qwen3.8-Flash-Next as the fleet's primary. The code defaults name
+`dgx/vllm/qwen4-35b-a3b-nvfp4-low`, but `/etc/craicgpt.env` on `.75` sets `WRITE_MODEL` and
+`BRAIN_MODEL` itself, and env beats the default. The retired name still answers (from Qwen4, at
+low) and stays in the default thinking set, so nothing breaks in between. To finish the move:
+set both keys to the new name (or delete them), and delete `LLM_THINKING_MODELS` if the file
+sets it. Then remove `_RETIRED_THINKING_ROUTES` from `providers/litellm.py`.
 
 ### Image routes in prod (#154) — the env must move WITH the merge
 

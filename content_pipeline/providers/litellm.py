@@ -60,14 +60,50 @@ logger = logging.getLogger(__name__)
 # otherwise the reasoning eats the answer's budget (the same failure, by another door).
 # Override the route set with LLM_THINKING_MODELS (comma-separated; "" = none). Same
 # design as thegeekwiththepeak.com's providers/litellm.py.
+#
+# 2026-12-05: Qwen4-35B-A3B replaced Flash-Next as the fleet's primary on both boxes, and
+# the fleet now names the thinking LEVEL in the route:
+#
+#   <base>         the engine's default (high); a caller's own keys pass through
+#   <base>-high    pinned high
+#   <base>-low     pinned low: the level every call here ran at on Flash-Next
+#   …-long         any of the three on the proxy's 1800 s, no-retry envelope
+#
+# Every one of those names is a thinking route, so whichever one an env file picks gets
+# the reasoning headroom and the longer timeout below. Leave a name out and it silently
+# loses both, and is sent `enable_thinking: false` as well.
 THINKING_REASONING_TOKENS = 2048
-_DEFAULT_THINKING_MODELS = "dgx/vllm/qwen3.8-flash-next-fp4,dgx/vllm/qwen3.8-flash-next-fp4-long"
+_QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
+# TRANSITIONAL: Flash-Next's retired name. The fleet still answers it (from Qwen4, at
+# low). /etc/craicgpt.env on .75 sets WRITE_MODEL / BRAIN_MODEL itself (it named this
+# route when this was written), and every craicgpt task pulls this branch before it
+# runs: the code lands before the env moves. Delete this entry once the env names a
+# Qwen4 route.
+_RETIRED_THINKING_ROUTES = ("dgx/vllm/qwen3.8-flash-next-fp4",)
+_DEFAULT_THINKING_MODELS = ",".join(
+    [f"{base}{level}{envelope}"
+     for base in _QWEN4_ROUTES
+     for level in ("", "-high", "-low")
+     for envelope in ("", "-long")]
+    + [f"{base}{envelope}" for base in _RETIRED_THINKING_ROUTES for envelope in ("", "-long")]
+)
+
+# The levels the fleet pins by route name (Qwen4 also takes `xhigh`; no route pins it).
+_PINNED_EFFORTS = ("high", "low")
+# The level sent to a thinking route whose name pins none: what Flash-Next ran at.
+_UNPINNED_EFFORT = "low"
 
 # A thinking call is ~4x slower (30 s vs 7 s measured), and its worst case is the full
 # max_tokens + THINKING_REASONING_TOKENS at Flash-Next decode speed (~45 tok/s): the
 # biggest caller (a 12000-token translation batch) is then ~14k tokens ≈ 310 s. The
 # 180 s CONTENT_REQUEST_TIMEOUT default would cut that off and burn 3 retries on a call
 # that was working, so a thinking route gets at least this per-call read timeout.
+#
+# NOT re-measured for Qwen4. The fleet catalog's one-stream prose figure for the NVFP4
+# route is 36 tok/s (2026-12-05), which puts that same worst case near 390 s: past this
+# floor. THINKING_REASONING_TOKENS was likewise sized at LOW effort only. Both numbers
+# stand until someone measures a real edition; a call that needs longer belongs on a
+# `-long` route name.
 THINKING_MIN_TIMEOUT_S = 360.0
 
 
@@ -77,17 +113,35 @@ def thinking_models() -> frozenset[str]:
     return frozenset(m.strip() for m in raw.split(",") if m.strip())
 
 
+def pinned_effort(model: str) -> Optional[str]:
+    """The thinking level a route NAME pins (``…-high``, ``…-low``, with or without the
+    ``-long`` envelope suffix), or None for a name that pins none."""
+    name = model[: -len("-long")] if model.endswith("-long") else model
+    for effort in _PINNED_EFFORTS:
+        if name.endswith(f"-{effort}"):
+            return effort
+    return None
+
+
 def thinking_policy(model: str, max_tokens: int) -> tuple[dict[str, Any], int]:
     """``(extra_body, max_tokens)`` for ``model``.
 
-    On a route in :func:`thinking_models`: thinking ON at ``reasoning_effort: "low"``,
-    with ``max_tokens`` widened by :data:`THINKING_REASONING_TOKENS` for the reasoning.
-    Everywhere else: thinking OFF and ``max_tokens`` unchanged (the pre-2026-11-03
-    behaviour of every caller that set it).
+    On a route in :func:`thinking_models`: thinking ON, with ``max_tokens`` widened by
+    :data:`THINKING_REASONING_TOKENS` for the reasoning. Everywhere else: thinking OFF
+    and ``max_tokens`` unchanged (the pre-2026-11-03 behaviour of every caller that set
+    it).
+
+    The ``reasoning_effort`` follows the route name. On a pinned name (``…-high``,
+    ``…-low``) the fleet proxy DROPS a caller's ``chat_template_kwargs`` and the name
+    decides the level, but a caller's top-level ``reasoning_effort`` would still override
+    it. So the one sent here always equals the name's level, and switching a role between
+    levels is one env line (``BRAIN_MODEL=…-high``) with no code change. A thinking route
+    whose name pins nothing gets ``"low"``, as Flash-Next did.
     """
     if model in thinking_models():
         return (
-            {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "low"},
+            {"chat_template_kwargs": {"enable_thinking": True},
+             "reasoning_effort": pinned_effort(model) or _UNPINNED_EFFORT},
             max_tokens + THINKING_REASONING_TOKENS,
         )
     return {"chat_template_kwargs": {"enable_thinking": False}}, max_tokens
@@ -98,8 +152,8 @@ def agentic_thinking_kwargs(model: str) -> dict[str, Any]:
 
     Those callers never sent a thinking flag — they ran on each route's template
     default — so a non-thinking route gets ``{}`` and keeps exactly that behaviour.
-    Only a thinking route is pinned to low effort (its template default would think
-    at full effort, unbounded).
+    A thinking route gets the level its name pins, else low (its template default would
+    think at full effort, unbounded), plus the reasoning headroom.
     """
     if model not in thinking_models():
         return {}
@@ -221,7 +275,7 @@ def get_litellm_llm(
             ``{"chat_template_kwargs": {"enable_thinking": False}}`` to turn off
             the model's thinking preamble (which otherwise eats the token budget
             before any JSON is produced). Build it with :func:`thinking_policy`
-            so a route that MUST think (Flash-Next) gets low-effort thinking.
+            so a route that MUST think (the Qwen4 routes) gets its thinking level.
 
     Returns:
         A ``ChatOpenAI`` instance. Construction does no network I/O — the

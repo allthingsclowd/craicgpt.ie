@@ -103,8 +103,8 @@ def test_get_litellm_llm_binds_model_and_proxy():
     from content_pipeline.content_config import content_cfg
     from content_pipeline.providers.litellm import get_litellm_llm
 
-    llm = get_litellm_llm("m3/mlx/qwen3.6-35b-a3b-unsloth-8bit")
+    llm = get_litellm_llm("m3/llamacpp/qwen4-35b-a3b-q8kxl-low")
     assert isinstance(llm, ChatOpenAI)
-    assert llm.model_name == "m3/mlx/qwen3.6-35b-a3b-unsloth-8bit"
+    assert llm.model_name == "m3/llamacpp/qwen4-35b-a3b-q8kxl-low"
     # Bound to the LiteLLM proxy, not OpenAI cloud.
     assert content_cfg.litellm_base_url in str(llm.openai_api_base)

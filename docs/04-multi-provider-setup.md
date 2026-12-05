@@ -15,7 +15,7 @@ from langchain_openai import ChatOpenAI
 
 def get_litellm_llm(model, *, temperature=None, max_tokens=None, extra_body=None):
     return ChatOpenAI(
-        model=model,                              # e.g. "dgx/vllm/qwen3.8-flash-next-fp4"
+        model=model,                              # e.g. "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
         base_url=content_cfg.litellm_base_url,    # the ONE proxy
         api_key=content_cfg.litellm_api_key,      # "sk-no-key-required" — LiteLLM accepts a dummy
         temperature=content_cfg.temperature if temperature is None else temperature,
@@ -35,7 +35,7 @@ different model? Change the string. That's the whole multi-provider story.
 
 | Box | Role | Example routes |
 |-----|------|----------------|
-| **DGX Spark** | Research brain + prose (reliable tool-calling) | `dgx/vllm/qwen3.8-flash-next-fp4` |
+| **DGX Spark** | Research brain + prose (reliable tool-calling) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
 | **M3 Ultra (Mac Studio)** | Images + **independent rubric judge** + **TTS voice clones** (+ the cross-box text fallback) | `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/mlx/qwen3-coder-next-4bit`, `Qwen3-TTS` (mlx-audio), `m3/mlx/qwen3.8-27b-8bit` |
 | **Fallback** | Local cross-box (the proxy has **no** frontier route) | `m3/mlx/qwen3.8-27b-8bit` |
 
@@ -52,18 +52,22 @@ The config picks a route per *role* (override any with an env var):
 
 ```python
 # content_pipeline/content_config.py
-brain_model         = os.getenv("BRAIN_MODEL",        "dgx/vllm/qwen3.8-flash-next-fp4")            # research agent loop
-write_model         = os.getenv("WRITE_MODEL",        "dgx/vllm/qwen3.8-flash-next-fp4")            # article prose
+brain_model         = os.getenv("BRAIN_MODEL",        "dgx/vllm/qwen4-35b-a3b-nvfp4-low")           # research agent loop
+write_model         = os.getenv("WRITE_MODEL",        "dgx/vllm/qwen4-35b-a3b-nvfp4-low")           # article prose
 image_model         = os.getenv("IMAGE_MODEL",        "m3/comfy/qwen-image-2.1")               # illustrations (leads + fun)
 image_thumbnail_model = os.getenv("IMAGE_THUMBNAIL_MODEL", "m3/comfy/qwen-image-2.1-turbo")  # the 10 shorts
 fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "m3/mlx/qwen3.8-27b-8bit")   # local cross-box fallback
 ```
 
 - **brain** needs solid tool-calling (it drives the agentic search/curation loop) — the
-  DGX vLLM Qwen3.8 route is confirmed tool-calling-capable.
-- **write** produces the prose; the M3's Qwen3.8 sibling handles the small structured calls
-  well — and, crucially, accepts `response_format: json_schema` (the older 3.6 route
-  *stalls* on a schema rather than erroring, which is worse than failing).
+  DGX vLLM Qwen4 route is confirmed tool-calling-capable. It runs at the `-low` thinking
+  level, the level the pipeline's time budgets were set at. Qwen4's model card says lower
+  effort fails more often in multi-turn agentic work, so the other level is one line away:
+  `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high` (several times slower per turn, and the
+  research budget has not been re-measured at it).
+- **write** produces the prose. Its cross-box fallback is the M3's Qwen3.8-27B, which handles
+  the small structured calls well — and, crucially, accepts `response_format: json_schema`
+  (the older 3.6 route *stalls* on a schema rather than erroring, which is worse than failing).
 - **image** is Qwen-Image 2.1 (7B DiT + Qwen3-VL-8B encoder, BF16, via ComfyUI on the M3) at
   40 steps for the leads and the fun desk, and its 8-step sibling **2.1-Turbo** for the ten
   AI shorts. Each is the other's **per-image** fallback: a render that fails or overruns its
@@ -78,16 +82,24 @@ fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "m3/mlx/qwen3.8-27b-8bit"
 
 ## Per-model quirks you set via `extra_body`
 
-LiteLLM forwards extra request fields to the engine. The most important one here: the Qwen routes
-emits a "thinking" preamble that can eat the whole token budget before any JSON appears, so
-the engine disables it:
+LiteLLM forwards extra request fields to the engine. The most important one here is
+"thinking": a Qwen route can emit a reasoning preamble that eats the whole token budget
+before any JSON appears. The engine decides per ROUTE, in one function:
 
 ```python
-get_litellm_llm(
-    "dgx/vllm/qwen3.8-flash-next-fp4",
-    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-)
+from content_pipeline.providers.litellm import get_litellm_llm, thinking_policy
+
+model = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+extra_body, max_tokens = thinking_policy(model, 8000)
+# a thinking route (LLM_THINKING_MODELS): reasoning at the level its NAME pins (`-low`,
+#   `-high`), max_tokens widened by 2048 for the reasoning, and a >= 360 s client timeout
+# every other route: {"chat_template_kwargs": {"enable_thinking": False}}, max_tokens as given
+get_litellm_llm(model, max_tokens=max_tokens, extra_body=extra_body)
 ```
+
+On the fleet's pinned names (`…-low`, `…-high`) the route name IS the thinking level: the
+proxy drops a caller's `chat_template_kwargs` there, so `thinking_policy` never sends a
+`reasoning_effort` that disagrees with the name.
 
 This is the v3 analogue of v2's `convert_system_message_to_human=True` Gemini quirk — a
 single place to encode "what this particular model needs", without leaking it into the
@@ -131,8 +143,8 @@ If both attempts fail it raises — never a silent dud. See
 LITELLM_BASE_URL=https://llm.grazlab.thescriptingpaddy.com/v1
 LITELLM_API_KEY=sk-no-key-required
 
-BRAIN_MODEL=dgx/vllm/qwen3.8-flash-next-fp4
-WRITE_MODEL=dgx/vllm/qwen3.8-flash-next-fp4
+BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low   # agent loop; -high is the documented alternative
+WRITE_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low
 IMAGE_MODEL=m3/comfy/qwen-image-2.1
 IMAGE_FALLBACK_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_MODEL=m3/comfy/qwen-image-2.1-turbo

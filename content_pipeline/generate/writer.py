@@ -5,7 +5,7 @@ Deterministic article writer — the harness's editing step.
 
 Editing used to be a deep-agent subagent that wrote the whole edition as one
 giant ``write_file`` tool call. The vLLM/Qwen3.6 tool-call parser (the DGX brain at
-the time; now Qwen3.8) kept mangling
+the time; now Qwen4) kept mangling
 that huge JSON-string argument (truncation, unterminated strings). So we moved
 editing here: small **plain chat → JSON** calls — one for the AI section, one
 per fun story. Small outputs, no tool-call serialisation, robust lenient parse.
@@ -207,8 +207,9 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000) -> str:
         get_litellm_llm, run_with_fallback, thinking_policy)
 
     def _try(model: str) -> str:
-        # Per-ROUTE thinking: off for most, low-effort on for Flash-Next (which drops
-        # digits from identifiers with it off — see providers/litellm.thinking_policy).
+        # Per-ROUTE thinking: off for most, on for the Qwen4 routes at the level the
+        # route name pins (Flash-Next dropped digits from identifiers with it off — see
+        # providers/litellm.thinking_policy).
         extra_body, tokens = thinking_policy(model, max_tokens)
         llm = get_litellm_llm(
             model,
@@ -238,8 +239,9 @@ def _default_generate(
 
     Thinking follows :func:`providers.litellm.thinking_policy`: OFF for most routes (the
     Qwen routes otherwise emit a long ``<think>`` preamble that consumes the output
-    budget before any JSON appears), LOW-effort ON for Flash-Next, with the reasoning
-    given its own extra budget and returned separately by vLLM's reasoning parser.
+    budget before any JSON appears), ON for the Qwen4 routes at the level the route
+    name pins (low by default), with the reasoning given its own extra budget and
+    returned separately by vLLM's reasoning parser.
 
     The local model occasionally returns JSON the lenient parser can't recover (an
     unterminated string, a stray control char, a truncated tail). Rather than HOLD
