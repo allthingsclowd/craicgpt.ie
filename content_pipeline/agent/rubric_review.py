@@ -327,6 +327,8 @@ def _grade_once(model_name: str, view: str, *, rubric: str = EDITION_RUBRIC,
     captured: list[dict] = []
     # A non-thinking route gets no extra kwargs (its template default, as before); a
     # thinking route (the Qwen4 routes) gets the level its name pins, with room for it.
+    # temperature=0 holds for the judge's own model (qwen3-coder-next); a Qwen4 route
+    # gets the model card's sampling from the factory instead (it has no 0 mode).
     llm = get_litellm_llm(model_name, temperature=0, **agentic_thinking_kwargs(model_name))
     middleware = RubricMiddleware(
         model=llm,

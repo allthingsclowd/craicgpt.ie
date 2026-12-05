@@ -76,10 +76,13 @@ logger = logging.getLogger(__name__)
 THINKING_REASONING_TOKENS = 2048
 _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
 # TRANSITIONAL: Flash-Next's retired name. The fleet still answers it (from Qwen4, at
-# low). /etc/craicgpt.env on .75 sets WRITE_MODEL / BRAIN_MODEL itself (it named this
+# low), so it takes Qwen4's thinking headroom AND Qwen4's sampling (is_qwen4_route).
+# /etc/craicgpt.env on .75 sets WRITE_MODEL / BRAIN_MODEL itself (it named this
 # route when this was written), and every craicgpt task pulls this branch before it
 # runs: the code lands before the env moves. Delete this entry once the env names a
 # Qwen4 route.
+# NOT in this list: m3/mlx/qwen3.6-35b-a3b-unsloth-8bit. That name is a real route again,
+# kept as an M3 alternative (Qwen3.6 MoE, thinking off) for validation, not a default.
 _RETIRED_THINKING_ROUTES = ("dgx/vllm/qwen3.8-flash-next-fp4",)
 # The levels the fleet pins by route name (Qwen4 also takes `xhigh`; no route pins it).
 _PINNED_EFFORTS = ("high", "low")
@@ -162,6 +165,60 @@ def agentic_thinking_kwargs(model: str) -> dict[str, Any]:
         return {}
     extra_body, max_tokens = thinking_policy(model, content_cfg.max_tokens)
     return {"extra_body": extra_body, "max_tokens": max_tokens}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Sampling: Qwen4 takes the model card's sets, by route name
+# ─────────────────────────────────────────────────────────────────────────────
+# The card (https://huggingface.co/Qwen/Qwen4-35B-A3B) gives two sets and no others:
+#
+#   thinking       temperature 1.0, top_p 0.95
+#   non-thinking   temperature 0.7, top_p 0.8, presence_penalty 1.5
+#
+# There is NO temperature-0 mode: a judge or a JSON step that asks for 0 gets the card's
+# set too when its model is Qwen4. The rest of the card's sets (top_k 20, min_p 0,
+# repetition_penalty 1.0, presence_penalty 0 when thinking) are already both engines'
+# defaults, and are not OpenAI-standard keys, so they are not sent. Every other model
+# keeps exactly the temperature its call site asked for.
+QWEN4_THINKING_SAMPLING = {"temperature": 1.0, "top_p": 0.95}
+QWEN4_NON_THINKING_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
+
+
+def _is_shimmed_qwen4_route(model: str) -> bool:
+    """A retired name the fleet still answers from Qwen4, pinned at low."""
+    return model.removesuffix(_LONG_SUFFIX) in _RETIRED_THINKING_ROUTES
+
+
+def is_qwen4_route(model: str) -> bool:
+    """True for a Qwen4 route name, and for a retired name the fleet answers from Qwen4."""
+    return "qwen4" in model or _is_shimmed_qwen4_route(model)
+
+
+def thinks(model: str, extra_body: Optional[dict]) -> bool:
+    """Whether a call to the Qwen4 route ``model`` with this request body thinks.
+
+    A top-level ``reasoning_effort`` of ``"none"`` is off on any name (it overrides the
+    name's level). Otherwise a pinned name thinks whatever the body says, because the
+    proxy drops ``chat_template_kwargs`` on it; a bare name thinks unless the body sends
+    ``enable_thinking: false``.
+    """
+    body = extra_body or {}
+    if body.get("reasoning_effort") == "none":
+        return False
+    if pinned_effort(model) or _is_shimmed_qwen4_route(model):
+        return True
+    return (body.get("chat_template_kwargs") or {}).get("enable_thinking") is not False
+
+
+def sampling_for(model: str, *, thinking: bool, temperature: float) -> dict[str, float]:
+    """The sampling keys to send to ``model``.
+
+    A Qwen4 route gets the model card's set for its mode, whatever ``temperature`` the
+    call site asked for. Any other model gets that ``temperature`` and nothing else.
+    """
+    if not is_qwen4_route(model):
+        return {"temperature": temperature}
+    return dict(QWEN4_THINKING_SAMPLING if thinking else QWEN4_NON_THINKING_SAMPLING)
 
 
 def request_timeout_for(model: str) -> float:
@@ -272,7 +329,8 @@ def get_litellm_llm(
     Args:
         model: A route name from the grazlab catalog (e.g.
             ``m3/mlx/qwen3.8-27b-8bit``).
-        temperature: Override the configured default.
+        temperature: Override the configured default. Honoured for every model except
+            a Qwen4 route, which always gets the model card's set (:func:`sampling_for`).
         max_tokens: Override the configured default.
         extra_body: Extra request body fields forwarded to the proxy — e.g.
             ``{"chat_template_kwargs": {"enable_thinking": False}}`` to turn off
@@ -296,11 +354,18 @@ def get_litellm_llm(
     kwargs: dict = {}
     if extra_body:
         kwargs["extra_body"] = extra_body
+    # Every text call in the pipeline is built here, so this is the one place the
+    # sampling is decided: by the route's NAME and whether this call thinks.
+    sampling = sampling_for(
+        model,
+        thinking=thinks(model, extra_body),
+        temperature=content_cfg.temperature if temperature is None else temperature,
+    )
     return ChatOpenAI(
         model=model,
         base_url=content_cfg.litellm_base_url,
         api_key=content_cfg.litellm_api_key,
-        temperature=content_cfg.temperature if temperature is None else temperature,
+        **sampling,
         max_tokens=content_cfg.max_tokens if max_tokens is None else max_tokens,
         # Floored for a thinking route — see THINKING_MIN_TIMEOUT_S.
         timeout=request_timeout_for(model),

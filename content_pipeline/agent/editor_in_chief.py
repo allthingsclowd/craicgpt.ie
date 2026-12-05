@@ -115,6 +115,10 @@ def build_brain(model_name: Optional[str] = None) -> BaseChatModel:
     ``.content`` and the ``tool_calls`` parsed by ``--tool-call-parser qwen4`` —
     so the deep agent's tool loop never sees it. Other routes get no thinking flag
     at all, i.e. exactly the template default they always ran on.
+
+    Sampling: no temperature is passed, so a non-Qwen4 brain runs at the configured
+    ``CONTENT_TEMPERATURE``; a Qwen4 brain gets the model card's set from the factory
+    (``providers.litellm.sampling_for``: 1.0 / top_p 0.95 when thinking).
     """
     model = model_name or content_cfg.brain_model
     return get_litellm_llm(model, **agentic_thinking_kwargs(model))

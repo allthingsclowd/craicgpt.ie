@@ -153,7 +153,9 @@ def _grade_articles_once(model_name: str, view: str) -> Optional[dict]:
     """ONE batched grading pass on ``model_name`` → parsed JSON dict (or None).
 
     Monkeypatched in tests. Thinking follows ``thinking_policy`` (off, so the reply is
-    clean JSON — except on a thinking route, whose reasoning the engine returns apart)."""
+    clean JSON — except on a thinking route, whose reasoning the engine returns apart).
+    Temperature 0 is for the judge's own model; if ``model_name`` is a Qwen4 route the
+    factory sends the model card's sampling instead (Qwen4 has no temperature-0 mode)."""
     extra_body, max_tokens = thinking_policy(model_name, content_cfg.max_tokens)
     llm = get_litellm_llm(
         model_name,

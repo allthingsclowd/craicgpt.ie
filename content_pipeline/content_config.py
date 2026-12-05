@@ -255,6 +255,9 @@ class ContentConfig:
     )
 
     # ── Generation parameters ─────────────────────────────────────────────────
+    # The temperature for a call that names none. It does NOT reach a Qwen4 route:
+    # providers/litellm.sampling_for sends those the model card's set by route name
+    # (thinking 1.0 / top_p 0.95), so today this governs FALLBACK_TEXT_MODEL only.
     temperature: float = field(
         default_factory=lambda: float(os.getenv("CONTENT_TEMPERATURE", "0.8"))
     )

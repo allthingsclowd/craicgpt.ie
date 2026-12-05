@@ -213,7 +213,7 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000) -> str:
         extra_body, tokens = thinking_policy(model, max_tokens)
         llm = get_litellm_llm(
             model,
-            temperature=None,
+            temperature=None,  # the configured one; Qwen4 gets the model card's set
             max_tokens=tokens,
             extra_body=extra_body,
         )
@@ -248,7 +248,10 @@ def _default_generate(
     the whole edition on a single bad sample, **re-sample up to ``attempts`` times**
     — the write temperature is > 0, so each retry is a genuinely different
     completion (and we nudge it up on retries to vary even if the configured
-    temperature is 0). This is the same fail-soft spirit as the rest of the desk.
+    temperature is 0). On a Qwen4 route the temperature asked for here is not what is
+    sent: ``get_litellm_llm`` sends the model card's set (1.0 / top_p 0.95 when
+    thinking), so every sample there is at 1.0 and the nudge only reaches the fallback.
+    This is the same fail-soft spirit as the rest of the desk.
 
     ``schema`` (optional) is a strict ``response_format`` for the role being
     written — see :func:`_article_schema`. Passing one does two things:
@@ -274,7 +277,8 @@ def _default_generate(
         last_err: Optional[Exception] = None
         for n in range(attempts):
             # First try at the configured temperature; retries nudge it up so the
-            # re-sample differs even if the default were 0 (deterministic).
+            # re-sample differs even if the default were 0 (deterministic). A Qwen4 route
+            # ignores both: the factory sends the model card's sampling by route name.
             temp = None if n == 0 else max(content_cfg.temperature, 0.4) + 0.1 * n
             thinking_body, tokens = thinking_policy(model, max_tokens)
             llm = get_litellm_llm(
