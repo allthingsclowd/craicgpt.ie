@@ -360,11 +360,15 @@ hard-hold that blacked out the whole multilingual edition over one fabricated he
 
 `language_leak` (2026-12-05) is the deterministic third flag: Qwen4, the writer, sometimes glues
 a Chinese word into prose in another language (`Warmwasser制备`; QwenLM/Qwen4#15, 4 answers in
-120 on the DGX route). `article_review.language_leaks` flags an article whose title, standfirst
-or body has a Han ideograph touching a Latin letter. English is checked inside `auto_remediate`;
-each translation (never re-judged) by `stamp_language_leaks` in `cli.cmd_run`, which also adds the
-words to that language's `translation_degraded` event. Japanese is skipped: Han beside Latin is
-ordinary there. Not covered: the editor's brief, the About page, the podcast banter.
+120 on the DGX route). `article_review.language_leaks` flags an article with a word, in any of
+its prose fields (title, standfirst, body, byline, satire disclaimer), where a Han ideograph
+touches a Latin letter or a digit of a Latin word. English is checked inside `auto_remediate`;
+each translation (never re-judged) by `cli._flag_translation_leaks` in `cmd_run`, which stamps the
+article and adds the words to that language's `translation_degraded` event. Advisory on both
+paths, including when the check itself crashes: it logs and the edition publishes unflagged.
+Japanese is skipped: Han beside Latin is ordinary there. Not covered: the editor's brief, the
+About page, the podcast banter. Known limits: a hyphen-joined leak (`KI-模型`) passes, and a
+brand really written that way (`小米SU7`) is flagged.
 
 Counts (resolved): **1 headliner + 2 subarticles + 10 shorts** (AI) + **up to 5 fun**
 — all 18 illustrated. 
@@ -479,10 +483,12 @@ The daily workflow `craicgpt_daily_content` (v3) chains **generate → narrate �
 
 Qwen4-35B-A3B replaced Qwen3.8-Flash-Next as the fleet's primary. The code defaults name
 `dgx/vllm/qwen4-35b-a3b-nvfp4-low`, but `/etc/craicgpt.env` on `.75` sets `WRITE_MODEL` and
-`BRAIN_MODEL` itself, and env beats the default. The retired name still answers (from Qwen4, at
-low) and stays in the default thinking set, so nothing breaks in between. To finish the move:
-set both keys to the new name (or delete them), and delete `LLM_THINKING_MODELS` if the file
-sets it. Then remove `_RETIRED_THINKING_ROUTES` from `providers/litellm.py`.
+`BRAIN_MODEL` itself (to the retired `dgx/vllm/qwen3.8-flash-next-fp4`, as of 2026-12-05), and
+env beats the default. That file does not set `LLM_THINKING_MODELS`, so the code's default set
+is the one in force: the retired name stays in it (`_RETIRED_THINKING_ROUTES` in
+`providers/litellm.py`) and that is what keeps the 05:00 run's `+2048` headroom and 360 s timeout
+until the env moves. To finish the move: set both keys to the new name (or delete them), THEN
+remove `_RETIRED_THINKING_ROUTES`. Not the other way round.
 
 ### Image routes in prod (#154) — the env must move WITH the merge
 

@@ -213,34 +213,47 @@ def grade_articles(paper: dict, *, judge_model: Optional[str] = None,
 # Qwen4, the writer since 2026-12-05, now and then drops a Chinese word into prose in
 # another language, glued to the word it replaces part of: ``Warmwasser制备``, ``esas隆``,
 # ``messager编码`` (QwenLM/Qwen4#15; 4 answers in 120 on the DGX route, fleet catalog).
-# The translations are written by that model and are not re-judged, so this is the only
-# check that reads them.
+# The translations are written by that model and are not re-judged: the structural and
+# coverage checks count their fields, and nothing else reads their prose.
 #
-# The signature is a Han ideograph TOUCHING a Latin letter, and only that is flagged. A
-# Chinese name quoted on its own — "DeepSeek (深度求索)" — is legitimate copy on an AI
-# desk and passes. Ported from grazlab-llm-fleet's evals/lang-leak/run.py, which flags
-# any foreign-script word; narrowed here because this gate reads real news, not a probe.
+# The signature is a Han ideograph TOUCHING the Latin word it belongs to, and only that
+# is flagged: a word that holds a Latin letter, in which a Han character sits against a
+# Latin letter or a digit (``GPT4制备``). A Chinese name quoted on its own — "DeepSeek
+# (深度求索)" — is legitimate copy on an AI desk and passes, as does a date ("2026年").
+# Ported from grazlab-llm-fleet's evals/lang-leak/run.py, which flags any foreign-script
+# word; narrowed here because this gate reads real news, not a probe.
+#
+# KNOWN LIMITS, accepted because the flag is advisory: a leak joined by a hyphen
+# (``KI-模型``) passes, and a brand that really is written this way (``小米SU7``) is flagged.
 _LATIN = "A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F"
 _HAN = "\u3400-\u4DBF\u4E00-\u9FFF"
-_GLUED_HAN_RE = re.compile(f"[{_LATIN}][{_HAN}]|[{_HAN}][{_LATIN}]")
-# Languages where Han beside Latin is ordinary writing ("AI技術"): never checked.
+_HAS_LATIN_RE = re.compile(f"[{_LATIN}]")
+_GLUED_HAN_RE = re.compile(f"[{_LATIN}0-9][{_HAN}]|[{_HAN}][{_LATIN}0-9]")
+# Languages where Han beside Latin is ordinary writing ("AI技術"): never checked. `zh` is
+# not published today, but CRAICGPT_LANGUAGES is an env list and translate.py knows it.
 _HAN_NATIVE_LANGUAGES = frozenset({"ja", "zh"})
-_LEAK_FIELDS = ("title", "standfirst", "body")
+# Every prose field the writer or the translator produces for an article (translate.py's
+# _HEAD_FIELDS / _AI_FIELDS / _FUN_FIELDS).
+_LEAK_FIELDS = ("title", "standfirst", "body", "byline", "satire_disclaimer")
+_MAX_WORDS_SHOWN = 3
 
 
 def glued_han_words(text: object) -> list[str]:
-    """The whitespace-delimited words of ``text`` in which a Han ideograph touches a
-    Latin letter (NFC, clipped to 40 chars). Empty for anything that is not a string."""
+    """The whitespace-delimited words of ``text`` that hold a Latin letter and in which
+    a Han ideograph touches a Latin letter or a digit. ``text`` is NFC-normalised first,
+    so a decomposed accent does not hide a leak; each word is clipped to 40 chars. Empty
+    for anything that is not a string."""
     if not isinstance(text, str):
         return []
-    return [unicodedata.normalize("NFC", w)[:40]
-            for w in text.split() if _GLUED_HAN_RE.search(w)]
+    return [w[:40] for w in unicodedata.normalize("NFC", text).split()
+            if _HAS_LATIN_RE.search(w) and _GLUED_HAN_RE.search(w)]
 
 
 def language_leaks(paper: dict, language: Optional[str] = None) -> dict[str, list[str]]:
-    """Map each article ref whose title / standfirst / body carries a glued Han word →
-    those words. ``language`` defaults to ``paper["edition"]["language"]``, then to the
-    source language. Always empty for a language that writes in Han (ja, zh)."""
+    """Map each article ref with a glued Han word in one of its prose fields
+    (:data:`_LEAK_FIELDS`) → those words. ``language`` defaults to
+    ``paper["edition"]["language"]``, then to the source language. Always empty for a
+    language that writes in Han (ja, zh)."""
     from content_pipeline.compile import resolve_ref
 
     lang = (language or (paper.get("edition") or {}).get("language")
@@ -256,14 +269,24 @@ def language_leaks(paper: dict, language: Optional[str] = None) -> dict[str, lis
     return out
 
 
+def _shown(words: list[str]) -> str:
+    return ", ".join(f"“{w}”" for w in words[:_MAX_WORDS_SHOWN])
+
+
 def _leak_reason(words: list[str]) -> str:
-    return "stray Chinese text in the prose: " + ", ".join(f"“{w}”" for w in words[:3])
+    """The ``_qc.reason`` a reader sees on one leaking article."""
+    return f"stray Chinese text in the prose: {_shown(words)}"
 
 
 def describe_leaks(leaks: dict[str, list[str]]) -> str:
     """One line naming each leaking article and its words, for a log or an ops event."""
     return "stray Chinese text in " + ", ".join(
-        f"{ref} ({' '.join(words[:3])})" for ref, words in sorted(leaks.items()))
+        f"{ref} ({_shown(words)})" for ref, words in sorted(leaks.items()))
+
+
+def _qc_marker(flag: str, reason: str) -> dict:
+    """The additive ``_qc`` marker the frontend renders as a quality-control banner."""
+    return {"flag": flag, "reason": reason, "by": "per-article gate"}
 
 
 def stamp_language_leaks(paper: dict, language: Optional[str] = None) -> dict[str, list[str]]:
@@ -274,19 +297,20 @@ def stamp_language_leaks(paper: dict, language: Optional[str] = None) -> dict[st
     A translation is a copy of the English paper, so it arrives carrying English's
     stamps. A ``language_leak`` stamp describes the English text and is cleared first; a
     ``fabrication`` / ``dead_link`` stamp describes the story and is kept (it outranks a
-    leak on the same article)."""
+    leak on the same article). Any other ``_qc`` value, well-formed or not, is left
+    exactly as it came."""
     from content_pipeline.compile import resolve_ref
 
     for ref in article_refs(paper):
         it = resolve_ref(paper, ref)
-        if it is not None and (it.get("_qc") or {}).get("flag") == "language_leak":
+        qc = it.get("_qc") if isinstance(it, dict) else None
+        if isinstance(qc, dict) and qc.get("flag") == "language_leak":
             del it["_qc"]
     leaks = language_leaks(paper, language)
     for ref, words in leaks.items():
         it = resolve_ref(paper, ref)
-        if it is not None and "_qc" not in it:
-            it["_qc"] = {"flag": "language_leak", "reason": _leak_reason(words),
-                         "by": "per-article gate"}
+        if isinstance(it, dict) and "_qc" not in it:
+            it["_qc"] = _qc_marker("language_leak", _leak_reason(words))
     return leaks
 
 
@@ -347,9 +371,13 @@ def auto_remediate(paper: dict, *, link_ok=None, grade=None,
             flags[ref] = {"flag": "dead_link", "reason": "source link unreachable"}
 
     # 1b. Deterministic: a Chinese word glued into the prose (QwenLM/Qwen4#15). A dead
-    #     link on the same article outranks it; one stamp per article.
-    for ref, words in language_leaks(paper).items():
-        flags.setdefault(ref, {"flag": "language_leak", "reason": _leak_reason(words)})
+    #     link on the same article outranks it; one stamp per article. Best-effort like
+    #     the rest of the gate: a crash in this check must never cost the edition.
+    try:
+        for ref, words in language_leaks(paper).items():
+            flags.setdefault(ref, {"flag": "language_leak", "reason": _leak_reason(words)})
+    except Exception as exc:  # noqa: BLE001 — advisory: log it and publish unflagged
+        logger.warning("[article-review] language-leak check failed, skipped: %s", exc)
 
     # 2. LLM: per-article content fabrication (a fabrication outranks a dead-link flag).
     grade_fn = grade or (lambda p: grade_articles(
@@ -367,8 +395,7 @@ def auto_remediate(paper: dict, *, link_ok=None, grade=None,
     for ref, info in flags.items():
         it = resolve_ref(paper, ref)
         if it is not None:
-            it["_qc"] = {"flag": info["flag"], "reason": info["reason"],
-                         "by": "per-article gate"}
+            it["_qc"] = _qc_marker(info["flag"], info["reason"])
 
     reasons = [f"flagged {ref} ({flags[ref]['flag']}): {flags[ref]['reason']}"
                for ref in sorted(flags)]

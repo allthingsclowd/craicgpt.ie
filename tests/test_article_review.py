@@ -242,10 +242,68 @@ def test_translation_is_stamped_on_its_own_text_not_on_english_stamps():
     assert p["ai"]["shorts"][1]["_qc"]["flag"] == "fabrication"
     assert p["ai"]["shorts"][2]["_qc"]["flag"] == "language_leak"
     assert ar.describe_leaks(leaks) == (
-        "stray Chinese text in ai.shorts.1 (Warmwasser制备), ai.shorts.2 (Warmwasser制备)")
+        "stray Chinese text in ai.shorts.1 (“Warmwasser制备”), ai.shorts.2 (“Warmwasser制备”)")
 
 
 def test_clean_translation_gets_no_stamp_and_no_report():
     p = _full()
     assert ar.stamp_language_leaks(p, "fr") == {}
     assert ar.qc_flags(p) == {}
+
+
+def test_a_digit_of_a_latin_word_counts_as_touching_but_a_date_does_not():
+    assert ar.glued_han_words("the GPT4制备 step") == ["GPT4制备"]
+    assert ar.glued_han_words("in 2026年 and 第3 place") == []
+
+
+def test_a_decomposed_accent_does_not_hide_a_leak():
+    import unicodedata
+
+    nfd = unicodedata.normalize("NFD", "un café日 noir")
+    assert "é" not in nfd                                  # really decomposed
+    assert ar.glued_han_words(nfd) == ["café日"]            # reported in NFC
+
+
+def test_leak_is_found_in_a_fun_byline_and_a_translated_disclaimer():
+    # Both go through the translator (translate._FUN_FIELDS), so both can leak. An
+    # untranslated disclaimer can be a bare True: not a string, never a leak.
+    p = _full()
+    p["fun"][0]["byline"] = "Von unserem Reporter记者"
+    p["fun"][1]["satire_disclaimer"] = "Das ist Satire讽刺, keine Nachricht."
+    p["fun"][2]["satire_disclaimer"] = True
+    assert ar.language_leaks(p, "de") == {"fun.0": ["Reporter记者"], "fun.1": ["Satire讽刺,"]}
+
+
+def test_a_malformed_inherited_stamp_is_left_alone_and_does_not_raise():
+    # The frontend and qc_flags both ignore a _qc that is not a dict; so must this.
+    p = _full()
+    p["ai"]["shorts"][0]["_qc"] = "x"
+    p["ai"]["shorts"][1]["_qc"] = ["a"]
+    p["ai"]["shorts"][1]["body"] = "Die Warmwasser制备"
+    assert ar.stamp_language_leaks(p, "de") == {"ai.shorts.1": ["Warmwasser制备"]}
+    assert p["ai"]["shorts"][0]["_qc"] == "x"
+    assert p["ai"]["shorts"][1]["_qc"] == ["a"]             # an existing value is never overwritten
+
+
+def test_a_crash_in_the_leak_check_never_costs_the_english_edition(monkeypatch):
+    def _boom(paper, language=None):
+        raise RuntimeError("leak check exploded")
+
+    monkeypatch.setattr(ar, "language_leaks", _boom)
+    out = ar.auto_remediate(_full(), link_ok=lambda u: True, grade=_grade(["fun.1"]))
+    assert out["action"] == "publish"                       # still publishes
+    assert out["flagged"] == ["fun.1"]                      # the other flags still land
+    assert len(out["paper"]["fun"]) == 5 and _resolves(out["paper"])
+
+
+def test_a_leak_alone_never_changes_the_gate_action_or_the_structure():
+    # Every article leaking is the worst case: all 18 stamped, none dropped, none moved.
+    p = _full(n_sub=2, n_short=10, n_fun=5)
+    before = [r for r in ar.article_refs(p)]
+    for ref in before:
+        cc.resolve_ref(p, ref)["body"] = "esas隆"
+    out = ar.auto_remediate(p, link_ok=lambda u: True, grade=_grade([]))
+    assert out["action"] == "publish" and out["graded"] is True
+    assert ar.article_refs(out["paper"]) == before
+    assert out["paper"]["layout"] == p["layout"]
+    assert sorted(out["flagged"]) == sorted(before)

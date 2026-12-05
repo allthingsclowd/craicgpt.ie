@@ -1,5 +1,7 @@
 """Smoke tests for the CLI parser (no agent run)."""
 
+import json
+
 import pytest
 
 from content_pipeline.agent.cli import build_parser
@@ -317,3 +319,122 @@ def test_load_edition_url_is_language_prefixed_for_translations(monkeypatch):
     cli._load_edition("2026-06-08", None, prefix="content", language="en")   # source → root
     assert seen["url"].endswith("/content/2026/06/08/paper_content.json")
     assert "/en/content/" not in seen["url"]
+
+
+# ── the translation loop's language-leak step (advisory, never raises) ────────
+def _translated_paper():
+    from content_pipeline import compile as cc
+
+    ai = {
+        "headliner": {"title": "Kopf", "body": "b", "source_url": "https://x/h",
+                      "image_url": "https://x/i"},
+        "subarticles": [{"title": f"Sub{i}", "body": "b", "source_url": f"https://x/s{i}",
+                         "image_url": "https://x/i"} for i in range(2)],
+        "shorts": [{"title": f"Kurz{i}", "body": "b", "source_url": f"https://x/k{i}"}
+                   for i in range(8)],
+    }
+    fun = [{"title": f"Spass{i}", "body": "b", "source_url": f"https://x/f{i}",
+            "image_url": "https://x/i", "source": "Creator"} for i in range(4)]
+    return cc.build_paper("2026-12-05", "t", ai=ai, fun=fun)
+
+
+def test_translation_leak_is_stamped_and_joins_the_degraded_note():
+    from content_pipeline.agent import cli
+
+    paper = _translated_paper()
+    paper["ai"]["shorts"][2]["body"] = "Die Warmwasser制备 ist teuer."
+    degraded = {"de": "sections kept English: fun"}
+    cli._flag_translation_leaks(paper, "de", degraded)
+    assert paper["ai"]["shorts"][2]["_qc"]["flag"] == "language_leak"
+    assert degraded == {
+        "de": "sections kept English: fun; stray Chinese text in ai.shorts.2 (“Warmwasser制备”)"}
+    assert len(paper["ai"]["shorts"]) == 8                 # nothing dropped
+
+
+def test_clean_translation_adds_no_degraded_note():
+    from content_pipeline.agent import cli
+
+    paper, degraded = _translated_paper(), {}
+    cli._flag_translation_leaks(paper, "fr", degraded)
+    assert degraded == {}
+    cli._flag_translation_leaks(paper, "ja", degraded)     # never checked
+    assert degraded == {}
+
+
+def test_a_crash_in_the_leak_check_never_costs_a_language_its_edition(monkeypatch):
+    # cmd_run calls this inside the per-language try, where an exception would mark the
+    # language failed and skip its publish. It must swallow its own failure.
+    from content_pipeline.agent import article_review, cli
+
+    def _boom(paper, language=None):
+        raise RuntimeError("leak check exploded")
+
+    monkeypatch.setattr(article_review, "stamp_language_leaks", _boom)
+    paper, degraded = _translated_paper(), {}
+    cli._flag_translation_leaks(paper, "de", degraded)     # must not raise
+    assert degraded == {}                                  # and the language is not marked
+
+
+def _run_with_translations(monkeypatch, tmp_path, *, leak_in=(), crash=False):
+    """Drive the real ``cmd_run`` translation loop with every side effect stubbed.
+    Returns ``(published, notified)``: the papers handed to publish per language, and
+    the ``_notify_safe`` calls."""
+    import argparse
+    import copy
+
+    from content_pipeline.agent import article_review, cli, editor_in_chief, publish, review
+    from content_pipeline.generate import translate
+
+    english = _translated_paper()
+    published, notified = {}, []
+
+    def _translate(paper, lang):
+        out = copy.deepcopy(paper)
+        out["edition"]["language"] = lang
+        if lang in leak_in:
+            out["ai"]["shorts"][2]["body"] = "Die Warmwasser制备 ist teuer."
+        return out
+
+    def _publish(paper, date_iso, *, live=False, language=None):
+        published[language or "en"] = paper
+        return f"{language or 'en'}/preview"
+
+    monkeypatch.setattr(editor_in_chief, "run_edition", lambda *a, **k: english)
+    monkeypatch.setattr(publish, "publish_paper", _publish)
+    monkeypatch.setattr(translate, "translate_paper", _translate)
+    monkeypatch.setattr(translate, "translation_coverage",
+                        lambda src, out: {"ratio": 1.0, "translated": 1, "total": 1})
+    monkeypatch.setattr(review, "validate_paper", lambda paper, **k: {"valid": True})
+    monkeypatch.setattr(cli, "_announce_safe", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_write_rubric_verdict_safe", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_notify_safe", lambda event, date, **kw: notified.append((event, kw)))
+    monkeypatch.setattr(cli, "_draft_path",
+                        lambda date, lang=None: str(tmp_path / f"draft_{lang or 'en'}.json"))
+    monkeypatch.setattr(cli.content_cfg, "languages", ["en", "de", "fr"])
+    if crash:
+        def _boom(paper, language=None):
+            raise RuntimeError("leak check exploded")
+        monkeypatch.setattr(article_review, "stamp_language_leaks", _boom)
+
+    args = argparse.Namespace(date="2026-12-05", publish_draft=True, no_recency=False,
+                              out=str(tmp_path / "en.json"))
+    assert cli.cmd_run(args) == 0
+    return published, notified
+
+
+def test_cmd_run_publishes_a_leaking_translation_stamped_and_reports_it(monkeypatch, tmp_path):
+    published, notified = _run_with_translations(monkeypatch, tmp_path, leak_in=("de",))
+    assert sorted(published) == ["de", "en", "fr"]          # the leaking language PUBLISHED
+    assert published["de"]["ai"]["shorts"][2]["_qc"]["flag"] == "language_leak"
+    assert len(published["de"]["ai"]["shorts"]) == 8         # nothing dropped
+    assert "_qc" not in published["fr"]["ai"]["shorts"][2]
+    degraded = [kw["degraded"] for event, kw in notified if event == "translation_degraded"]
+    assert degraded == [{"de": "stray Chinese text in ai.shorts.2 (“Warmwasser制备”)"}]
+    staged = json.loads((tmp_path / "draft_de.json").read_text(encoding="utf-8"))
+    assert staged["ai"]["shorts"][2]["_qc"]["flag"] == "language_leak"   # the gate promotes this
+
+
+def test_cmd_run_still_publishes_every_language_when_the_leak_check_crashes(monkeypatch, tmp_path):
+    published, notified = _run_with_translations(monkeypatch, tmp_path, leak_in=("de",), crash=True)
+    assert sorted(published) == ["de", "en", "fr"]
+    assert [e for e, _ in notified if e == "translation_degraded"] == []
