@@ -341,10 +341,11 @@ def _flag_translation_leaks(translated: dict, lang: str, degraded: dict[str, str
     no judge reads a translation. Each leaking article gets the QC banner and the words
     join that language's ``translation_degraded`` event, after any note already there.
 
-    ADVISORY, and that includes this function failing: it runs inside the per-language
-    ``try`` in :func:`cmd_run`, where an exception would mark the language failed and
-    skip its publish. So it never raises — a crash in the check is logged and the
-    language publishes unflagged."""
+    ADVISORY, and that includes this function failing. Its two callers both run it inside
+    a per-language ``try``: :func:`cmd_run` (an exception would mark the language failed
+    and skip its draft) and :func:`_publish_translations_live` on a re-translation (an
+    exception would skip that language's live publish). So it never raises — a crash in
+    the check is logged and the language publishes unflagged."""
     try:
         from content_pipeline.agent.article_review import (
             describe_leaks,
@@ -497,12 +498,16 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
     (or a language not generated today) is logged and skipped — it never affects the English
     publish or the other languages.
 
-    A re-translation is new Qwen4 prose that never passed ``cmd_run``'s loop, so it gets
+    A re-translation is new writer prose that never passed ``cmd_run``'s loop, so it gets
     the same advisory language-leak check here (:func:`_flag_translation_leaks`): stamped,
-    reported, published. A promoted draft was checked when ``cmd_run`` staged it and is
-    not checked or reported again."""
+    reported, published. The report is its own ``translation_degraded`` event, carrying
+    only the leaks, and it has no ``vid`` (this path is not given one): so it is not
+    suppressed by ``cmd_run``'s event for the edition (which has a vid; the digest shows
+    both), and it goes out once per date — a second remediation on the same date is not
+    reported again. A promoted draft was checked when ``cmd_run`` staged it and is not
+    checked or reported again."""
     out: dict = {}
-    leaks: dict[str, str] = {}   # lang → the stray words, for one translation_degraded event
+    degraded: dict[str, str] = {}   # lang → its leak note, for one translation_degraded event
     for lang in content_cfg.languages:
         if lang == content_cfg.source_language:
             continue
@@ -510,7 +515,7 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
             if retranslate_from is not None:
                 from content_pipeline.generate.translate import translate_paper
                 paper = translate_paper(retranslate_from, lang)
-                _flag_translation_leaks(paper, lang, leaks)
+                _flag_translation_leaks(paper, lang, degraded)
             else:
                 paper = _load_draft(date_iso, lang)   # narrated local draft, else preview S3 copy
             rc = _publish_paper_live(date_iso, paper, language=lang, note=f"translation [{lang}]")
@@ -518,8 +523,8 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
         except Exception as exc:  # noqa: BLE001 — one language never sinks the English publish
             logging.warning("[cli] translation %s live publish skipped: %s", lang, exc)
             out[lang] = f"skipped: {exc}"
-    if leaks:
-        _notify_safe("translation_degraded", date_iso, degraded=leaks)
+    if degraded:
+        _notify_safe("translation_degraded", date_iso, degraded=degraded)
     return out
 
 

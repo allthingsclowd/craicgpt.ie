@@ -363,11 +363,13 @@ a Chinese word into prose in another language (`Warmwasser制备`; QwenLM/Qwen4#
 120 on the DGX route). `article_review.language_leaks` flags an article with a word, in any of
 its prose fields (title, standfirst, body, byline, satire disclaimer), where a Han ideograph
 touches a Latin letter or a digit of a Latin word. English is checked inside `auto_remediate`;
-each translation (never re-judged) by `cli._flag_translation_leaks`, which stamps the article
-and adds the words to that language's `translation_degraded` event: in `cmd_run`, and again in
-`_publish_translations_live` when a `remove-and-publish` re-translates the cleaned edition
-straight to live. Advisory on every path, including when the check itself crashes: it logs
-and the edition publishes unflagged.
+each translation (never re-judged) by `cli._flag_translation_leaks`, which stamps the article.
+In `cmd_run` the words join that language's note in the edition's `translation_degraded` event.
+When a `remove-and-publish` re-translates the cleaned edition straight to live
+(`_publish_translations_live`), the re-translation is checked too and the leaks go out as a
+separate `translation_degraded` event with no vid: once per date, and beside `cmd_run`'s.
+Advisory on every path, including when the check itself crashes: it logs and the edition
+publishes unflagged.
 Japanese is skipped: Han beside Latin is ordinary there. Not covered: the editor's brief, the
 About page, the podcast banter. Known limits: a hyphen-joined leak (`KI-模型`) passes, and a
 brand really written that way (`小米SU7`) is flagged.

@@ -64,7 +64,8 @@ logger = logging.getLogger(__name__)
 # 2026-12-05: Qwen4-35B-A3B replaced Flash-Next as the fleet's primary on both boxes, and
 # the fleet now names the thinking LEVEL in the route:
 #
-#   <base>         the engine's default (high); a caller's own keys pass through
+#   <base>         the engine's default (high) for a caller that sends no level; a
+#                  caller's own keys pass through, and thinking_policy here sends it low
 #   <base>-high    pinned high
 #   <base>-low     pinned low: the level every call here ran at on Flash-Next
 #   …-long         any of the three on the proxy's 1800 s, no-retry envelope
