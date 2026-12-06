@@ -438,3 +438,76 @@ def test_cmd_run_still_publishes_every_language_when_the_leak_check_crashes(monk
     published, notified = _run_with_translations(monkeypatch, tmp_path, leak_in=("de",), crash=True)
     assert sorted(published) == ["de", "en", "fr"]
     assert [e for e, _ in notified if e == "translation_degraded"] == []
+
+
+# ── the OTHER path that translates and publishes: a human remove-and-publish ──
+def _retranslate_and_promote(monkeypatch, *, crash=False):
+    """Drive the real ``_publish_translations_live`` re-translate branch: the cleaned
+    English edition is translated again and promoted LIVE, outside ``cmd_run``'s loop.
+    Returns ``(result, published, notified)``."""
+    import copy
+
+    from content_pipeline.agent import article_review, cli
+    from content_pipeline.generate import translate
+
+    published, notified = {}, []
+
+    def _translate(paper, lang):
+        out = copy.deepcopy(paper)
+        out["edition"]["language"] = lang
+        if lang == "de":
+            out["ai"]["shorts"][2]["body"] = "Die Warmwasser制备 ist teuer."
+        return out
+
+    def _publish_live(date_iso, paper, *, note=None, language=None):
+        published[language] = paper
+        return 0
+
+    monkeypatch.setattr(translate, "translate_paper", _translate)
+    monkeypatch.setattr(cli, "_publish_paper_live", _publish_live)
+    monkeypatch.setattr(cli, "_notify_safe", lambda event, date, **kw: notified.append((event, kw)))
+    monkeypatch.setattr(cli.content_cfg, "languages", ["en", "de", "fr"])
+    if crash:
+        def _boom(paper, language=None):
+            raise RuntimeError("leak check exploded")
+        monkeypatch.setattr(article_review, "stamp_language_leaks", _boom)
+
+    result = cli._publish_translations_live("2026-12-05", retranslate_from=_translated_paper())
+    return result, published, notified
+
+
+def test_a_remediated_edition_is_re_translated_through_the_leak_check(monkeypatch):
+    # No judge reads a translation, and this one never passes cmd_run's loop: it is
+    # translated on Qwen4 and goes straight to the live tree.
+    result, published, notified = _retranslate_and_promote(monkeypatch)
+    assert result == {"de": "published", "fr": "published"}   # the leaking language PUBLISHED
+    assert published["de"]["ai"]["shorts"][2]["_qc"]["flag"] == "language_leak"
+    assert len(published["de"]["ai"]["shorts"]) == 8           # nothing dropped
+    assert "_qc" not in published["fr"]["ai"]["shorts"][2]
+    degraded = [kw["degraded"] for event, kw in notified if event == "translation_degraded"]
+    assert degraded == [{"de": "stray Chinese text in ai.shorts.2 (“Warmwasser制备”)"}]
+
+
+def test_a_crash_in_the_leak_check_never_costs_a_remediated_language(monkeypatch):
+    result, published, notified = _retranslate_and_promote(monkeypatch, crash=True)
+    assert result == {"de": "published", "fr": "published"}
+    assert sorted(published) == ["de", "fr"]
+    assert notified == []
+
+
+def test_promoting_the_staged_drafts_does_not_check_or_report_them_again(monkeypatch):
+    # The ordinary gate promotes each language's draft as cmd_run staged it: already
+    # stamped, already reported. A second translation_degraded event would be a repeat.
+    from content_pipeline.agent import cli
+
+    staged = _translated_paper()
+    staged["ai"]["shorts"][2]["body"] = "Die Warmwasser制备 ist teuer."
+    published, notified = {}, []
+    monkeypatch.setattr(cli, "_load_draft", lambda date, lang=None: staged)
+    monkeypatch.setattr(cli, "_publish_paper_live",
+                        lambda date, paper, *, note=None, language=None:
+                        published.update({language: paper}) or 0)
+    monkeypatch.setattr(cli, "_notify_safe", lambda event, date, **kw: notified.append((event, kw)))
+    monkeypatch.setattr(cli.content_cfg, "languages", ["en", "de"])
+    assert cli._publish_translations_live("2026-12-05") == {"de": "published"}
+    assert published["de"] is staged and notified == []

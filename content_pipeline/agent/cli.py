@@ -495,8 +495,14 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
     (``retranslate_from`` set) the cleaned English edition is re-translated first, since
     dropping a story changes counts/layout. Best-effort + ISOLATED per language: a failure
     (or a language not generated today) is logged and skipped — it never affects the English
-    publish or the other languages."""
+    publish or the other languages.
+
+    A re-translation is new Qwen4 prose that never passed ``cmd_run``'s loop, so it gets
+    the same advisory language-leak check here (:func:`_flag_translation_leaks`): stamped,
+    reported, published. A promoted draft was checked when ``cmd_run`` staged it and is
+    not checked or reported again."""
     out: dict = {}
+    leaks: dict[str, str] = {}   # lang → the stray words, for one translation_degraded event
     for lang in content_cfg.languages:
         if lang == content_cfg.source_language:
             continue
@@ -504,6 +510,7 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
             if retranslate_from is not None:
                 from content_pipeline.generate.translate import translate_paper
                 paper = translate_paper(retranslate_from, lang)
+                _flag_translation_leaks(paper, lang, leaks)
             else:
                 paper = _load_draft(date_iso, lang)   # narrated local draft, else preview S3 copy
             rc = _publish_paper_live(date_iso, paper, language=lang, note=f"translation [{lang}]")
@@ -511,6 +518,8 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
         except Exception as exc:  # noqa: BLE001 — one language never sinks the English publish
             logging.warning("[cli] translation %s live publish skipped: %s", lang, exc)
             out[lang] = f"skipped: {exc}"
+    if leaks:
+        _notify_safe("translation_degraded", date_iso, degraded=leaks)
     return out
 
 

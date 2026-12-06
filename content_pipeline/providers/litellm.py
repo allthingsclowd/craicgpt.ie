@@ -177,9 +177,9 @@ def agentic_thinking_kwargs(model: str) -> dict[str, Any]:
 #
 # There is NO temperature-0 mode: a judge or a JSON step that asks for 0 gets the card's
 # set too when its model is Qwen4. The rest of the card's sets (top_k 20, min_p 0,
-# repetition_penalty 1.0, presence_penalty 0 when thinking) are already both engines'
-# defaults, and are not OpenAI-standard keys, so they are not sent. Every other model
-# keeps exactly the temperature its call site asked for.
+# repetition_penalty 1.0, and presence_penalty 0 when thinking) are already both engines'
+# defaults, so they are not sent; the first three are not OpenAI-standard keys either.
+# Every other model keeps exactly the temperature its call site asked for.
 QWEN4_THINKING_SAMPLING = {"temperature": 1.0, "top_p": 0.95}
 QWEN4_NON_THINKING_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
 

@@ -363,9 +363,11 @@ a Chinese word into prose in another language (`Warmwasser制备`; QwenLM/Qwen4#
 120 on the DGX route). `article_review.language_leaks` flags an article with a word, in any of
 its prose fields (title, standfirst, body, byline, satire disclaimer), where a Han ideograph
 touches a Latin letter or a digit of a Latin word. English is checked inside `auto_remediate`;
-each translation (never re-judged) by `cli._flag_translation_leaks` in `cmd_run`, which stamps the
-article and adds the words to that language's `translation_degraded` event. Advisory on both
-paths, including when the check itself crashes: it logs and the edition publishes unflagged.
+each translation (never re-judged) by `cli._flag_translation_leaks`, which stamps the article
+and adds the words to that language's `translation_degraded` event: in `cmd_run`, and again in
+`_publish_translations_live` when a `remove-and-publish` re-translates the cleaned edition
+straight to live. Advisory on every path, including when the check itself crashes: it logs
+and the edition publishes unflagged.
 Japanese is skipped: Han beside Latin is ordinary there. Not covered: the editor's brief, the
 About page, the podcast banter. Known limits: a hyphen-joined leak (`KI-模型`) passes, and a
 brand really written that way (`小米SU7`) is flagged.
@@ -429,7 +431,7 @@ fleet catalog (`catalog/models.yaml` in `grazlab-llm-fleet`) and the model card,
 |---|---|---|
 | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` | pinned low | `WRITE_MODEL` (prose, translation, banter) and `BRAIN_MODEL` (research): scheduled pipeline steps. The proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` |
 | `…-high` | pinned high | not a default. For an interactive or multi-turn agent; the card says low effort fails more often there |
-| the bare name | the engine's default (high); a caller's keys pass through | probes and evals only |
+| the bare name | the engine's default (high) for a caller that sends no level; a caller's keys pass through, and `thinking_policy` here sends it `low` | probes and evals only |
 | any of them + `-long` | same level, the proxy's 1800 s no-retry envelope | long jobs; nothing uses one today, and the client timeout here stays `CONTENT_REQUEST_TIMEOUT` (floor 360 s on a thinking route), so raise that with it |
 
 Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high`
@@ -441,7 +443,7 @@ Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b
 | Mode | When | Sent |
 |---|---|---|
 | Thinking | any pinned name, the bare name with thinking left on, the shimmed Flash-Next name | `temperature: 1.0`, `top_p: 0.95` |
-| Non-thinking | the bare name with `enable_thinking: false` or `reasoning_effort: "none"` | `temperature: 0.7`, `top_p: 0.8`, `presence_penalty: 1.5` |
+| Non-thinking | the bare name with `enable_thinking: false`; any name with a top-level `reasoning_effort: "none"` (it overrides the name's level; nothing here sends it) | `temperature: 0.7`, `top_p: 0.8`, `presence_penalty: 1.5` |
 
 - **There is no temperature-0 mode.** A judge, gate or JSON step that passes `temperature=0`
   gets the card's set when its model is Qwen4. `CONTENT_TEMPERATURE` and the writer's retry
@@ -452,12 +454,13 @@ Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b
 - "Is Qwen4" = the name contains `qwen4`, or is `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`),
   the retired name the fleet still answers from Qwen4 at low (`is_qwen4_route`).
 
-**Levels.** `xhigh`, `high`, `low`. `medium`, `minimal`, `max` and `off` are an HTTP 400.
+**Levels.** `xhigh`, `high`, `low`. `medium`, `minimal` and `max` are an HTTP 400 on both
+engines; the card's `off` is a 400 on the DGX (the fleet's measurement; send `none`).
 Thinking off is a top-level `reasoning_effort: "none"`. A level together with
 `enable_thinking: false` is a 400 on vLLM and a 500 on llama.cpp. A pinned name drops a
 caller's `chat_template_kwargs`; a caller's top-level `reasoning_effort` overrides the name,
-so `thinking_policy` always sends the name's own level. With thinking off Qwen4 got a simple
-arithmetic puzzle wrong that it gets right at low: leave it on.
+so `thinking_policy` always sends a pinned name's own level (and `low` to a bare name). With
+thinking off Qwen4 got a simple arithmetic puzzle wrong that it gets right at low: leave it on.
 
 **Reasoning shares `max_tokens`.** Budget for it: a thinking route gets `+2048`
 (`THINKING_REASONING_TOKENS`, sized at low) and a 360 s client timeout floor, both keyed on

@@ -144,3 +144,25 @@ def test_the_m3_qwen36_alternative_is_neither_a_thinking_route_nor_qwen4():
         assert agentic_thinking_kwargs(name) == {}, name
         llm = get_litellm_llm(name, temperature=0)
         assert _sent(llm) == {"temperature": 0, "top_p": None, "presence_penalty": None}, name
+
+
+# ── the retired name, through the factory: what the host env still asks for ──
+def test_the_factory_builds_the_retired_flash_next_name_as_qwen4_thinking_at_low(monkeypatch):
+    # /etc/craicgpt.env on .75 named this route for WRITE_MODEL and BRAIN_MODEL when this
+    # was written, and env beats the default: until it moves, every writer, translator and
+    # brain call is built exactly like this. It must keep the card's thinking set, the
+    # level the fleet's shim runs at, the reasoning headroom and the timeout floor.
+    monkeypatch.delenv("LLM_THINKING_MODELS", raising=False)
+    monkeypatch.setattr(litellm_mod.content_cfg, "request_timeout", 180.0)
+    monkeypatch.setattr(litellm_mod.content_cfg, "max_tokens", 4096)
+    thinking_low = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "low"}
+    for name in (SHIMMED_FLASH, SHIMMED_FLASH + "-long"):
+        body, tokens = thinking_policy(name, 8000)
+        writer = get_litellm_llm(name, temperature=0.8, max_tokens=tokens, extra_body=body)
+        brain = get_litellm_llm(name, **agentic_thinking_kwargs(name))
+        for llm in (writer, brain):
+            assert _sent(llm) == {**THINKING_SET, "presence_penalty": None}, name
+            assert llm.extra_body == thinking_low, name
+            assert llm.request_timeout == litellm_mod.THINKING_MIN_TIMEOUT_S, name
+        assert writer.max_tokens == 8000 + litellm_mod.THINKING_REASONING_TOKENS, name
+        assert brain.max_tokens == 4096 + litellm_mod.THINKING_REASONING_TOKENS, name
