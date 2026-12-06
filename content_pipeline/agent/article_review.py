@@ -13,6 +13,8 @@ nothing is dropped and the edition is never hard-held over a flagged article.
 Split, per ``deciding-deterministic-vs-llm``:
   * DEAD-LINK / structural hallucination → caught deterministically elsewhere
     (``cli._check_links`` + ``review.validate_paper``); no LLM needed.
+  * LANGUAGE LEAK (a Chinese word glued into prose in another language — a known
+    defect of the Qwen4 writer) → a regex, :func:`language_leaks`; no LLM needed.
   * CONTENT fabrication (real-looking live source, invented claims presented as
     fact) → needs the judge to READ each article. That is this module.
 
@@ -27,6 +29,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from typing import Optional
 
 from content_pipeline.agent.rubric_review import _clip, _host
@@ -150,7 +153,9 @@ def _grade_articles_once(model_name: str, view: str) -> Optional[dict]:
     """ONE batched grading pass on ``model_name`` → parsed JSON dict (or None).
 
     Monkeypatched in tests. Thinking follows ``thinking_policy`` (off, so the reply is
-    clean JSON — except low-effort on Flash-Next, whose reasoning vLLM returns apart)."""
+    clean JSON — except on a thinking route, whose reasoning the engine returns apart).
+    Temperature 0 is for the judge's own model; if ``model_name`` is a Qwen4 route the
+    factory sends the model card's sampling instead (Qwen4 has no temperature-0 mode)."""
     extra_body, max_tokens = thinking_policy(model_name, content_cfg.max_tokens)
     llm = get_litellm_llm(
         model_name,
@@ -204,6 +209,113 @@ def grade_articles(paper: dict, *, judge_model: Optional[str] = None,
     }
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Language leak: a CJK word glued into non-CJK prose (deterministic)
+# ─────────────────────────────────────────────────────────────────────────────
+# Qwen4, the writer since 2026-12-05, now and then drops a Chinese word into prose in
+# another language, glued to the word it replaces part of: ``Warmwasser制备``, ``esas隆``,
+# ``messager编码`` (QwenLM/Qwen4#15; 4 answers in 120 on the DGX route, fleet catalog).
+# The translations are written by that model and are not re-judged: the structural and
+# coverage checks count their fields, and nothing else reads their prose.
+#
+# The signature is a Han ideograph TOUCHING the Latin word it belongs to, and only that
+# is flagged: a word that holds a Latin letter, in which a Han character sits against a
+# Latin letter or a digit (``GPT4制备``). A Chinese name quoted on its own — "DeepSeek
+# (深度求索)" — is legitimate copy on an AI desk and passes, as does a date ("2026年").
+# Ported from grazlab-llm-fleet's evals/lang-leak/run.py, which flags any foreign-script
+# word; narrowed here because this gate reads real news, not a probe.
+#
+# KNOWN LIMITS, accepted because the flag is advisory: a leak joined by a hyphen
+# (``KI-模型``) passes, and a brand that really is written this way (``小米SU7``) is flagged.
+_LATIN = "A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F"
+_HAN = "\u3400-\u4DBF\u4E00-\u9FFF"
+_HAS_LATIN_RE = re.compile(f"[{_LATIN}]")
+_GLUED_HAN_RE = re.compile(f"[{_LATIN}0-9][{_HAN}]|[{_HAN}][{_LATIN}0-9]")
+# Languages where Han beside Latin is ordinary writing ("AI技術"): never checked. `zh` is
+# not published today, but CRAICGPT_LANGUAGES is an env list and translate.py knows it.
+_HAN_NATIVE_LANGUAGES = frozenset({"ja", "zh"})
+# Every prose field the writer or the translator produces for an article (translate.py's
+# _HEAD_FIELDS / _AI_FIELDS / _FUN_FIELDS).
+_LEAK_FIELDS = ("title", "standfirst", "body", "byline", "satire_disclaimer")
+_MAX_WORDS_SHOWN = 3
+
+
+def glued_han_words(text: object) -> list[str]:
+    """The whitespace-delimited words of ``text`` that hold a Latin letter and in which
+    a Han ideograph touches a Latin letter or a digit. ``text`` is NFC-normalised first,
+    so a decomposed accent does not hide a leak; each word is clipped to 40 chars. Empty
+    for anything that is not a string."""
+    if not isinstance(text, str):
+        return []
+    return [w[:40] for w in unicodedata.normalize("NFC", text).split()
+            if _HAS_LATIN_RE.search(w) and _GLUED_HAN_RE.search(w)]
+
+
+def language_leaks(paper: dict, language: Optional[str] = None) -> dict[str, list[str]]:
+    """Map each article ref with a glued Han word in one of its prose fields
+    (:data:`_LEAK_FIELDS`) → those words. ``language`` defaults to
+    ``paper["edition"]["language"]``, then to the source language. Always empty for a
+    language that writes in Han (ja, zh)."""
+    from content_pipeline.compile import resolve_ref
+
+    lang = (language or (paper.get("edition") or {}).get("language")
+            or content_cfg.source_language)
+    if lang in _HAN_NATIVE_LANGUAGES:
+        return {}
+    out: dict[str, list[str]] = {}
+    for ref in article_refs(paper):
+        it = resolve_ref(paper, ref) or {}
+        words = [w for f in _LEAK_FIELDS for w in glued_han_words(it.get(f))]
+        if words:
+            out[ref] = words
+    return out
+
+
+def _shown(words: list[str]) -> str:
+    return ", ".join(f"“{w}”" for w in words[:_MAX_WORDS_SHOWN])
+
+
+def _leak_reason(words: list[str]) -> str:
+    """The ``_qc.reason`` a reader sees on one leaking article."""
+    return f"stray Chinese text in the prose: {_shown(words)}"
+
+
+def describe_leaks(leaks: dict[str, list[str]]) -> str:
+    """One line naming each leaking article and its words, for a log or an ops event."""
+    return "stray Chinese text in " + ", ".join(
+        f"{ref} ({_shown(words)})" for ref, words in sorted(leaks.items()))
+
+
+def _qc_marker(flag: str, reason: str) -> dict:
+    """The additive ``_qc`` marker the frontend renders as a quality-control banner."""
+    return {"flag": flag, "reason": reason, "by": "per-article gate"}
+
+
+def stamp_language_leaks(paper: dict, language: Optional[str] = None) -> dict[str, list[str]]:
+    """Stamp ``paper`` IN PLACE with a ``language_leak`` ``_qc`` marker on each leaking
+    article and return :func:`language_leaks`. For a TRANSLATED edition, which never
+    passes through :func:`auto_remediate`.
+
+    A translation is a copy of the English paper, so it arrives carrying English's
+    stamps. A ``language_leak`` stamp describes the English text and is cleared first; a
+    ``fabrication`` / ``dead_link`` stamp describes the story and is kept (it outranks a
+    leak on the same article). Any other ``_qc`` value, well-formed or not, is left
+    exactly as it came."""
+    from content_pipeline.compile import resolve_ref
+
+    for ref in article_refs(paper):
+        it = resolve_ref(paper, ref)
+        qc = it.get("_qc") if isinstance(it, dict) else None
+        if isinstance(qc, dict) and qc.get("flag") == "language_leak":
+            del it["_qc"]
+    leaks = language_leaks(paper, language)
+    for ref, words in leaks.items():
+        it = resolve_ref(paper, ref)
+        if isinstance(it, dict) and "_qc" not in it:
+            it["_qc"] = _qc_marker("language_leak", _leak_reason(words))
+    return leaks
+
+
 def qc_flags(paper: dict) -> dict[str, dict]:
     """Map each article ref carrying a ``_qc`` quality-control marker → that marker.
     Used by the harness to alert + trace what the advisory gate stamped."""
@@ -232,8 +344,8 @@ def auto_remediate(paper: dict, *, link_ok=None, grade=None,
     visible QUALITY-CONTROL stamp on each flagged article rather than suppressing it —
     transparency over a frozen front page.
 
-    For every flagged article it attaches an additive ``_qc`` marker
-    (``{"flag": "fabrication"|"dead_link", "reason": str, "by": "per-article gate"}``)
+    For every flagged article it attaches an additive ``_qc`` marker (``{"flag":
+    "fabrication"|"dead_link"|"language_leak", "reason": str, "by": "per-article gate"}``)
     that the frontend renders as a warning banner, then ALWAYS returns::
 
         {"action": "publish", "paper": annotated, "flagged": [refs],
@@ -260,6 +372,15 @@ def auto_remediate(paper: dict, *, link_ok=None, grade=None,
         if url and not link_ok(url):
             flags[ref] = {"flag": "dead_link", "reason": "source link unreachable"}
 
+    # 1b. Deterministic: a Chinese word glued into the prose (QwenLM/Qwen4#15). A dead
+    #     link on the same article outranks it; one stamp per article. Best-effort like
+    #     the rest of the gate: a crash in this check must never cost the edition.
+    try:
+        for ref, words in language_leaks(paper).items():
+            flags.setdefault(ref, {"flag": "language_leak", "reason": _leak_reason(words)})
+    except Exception as exc:  # noqa: BLE001 — advisory: log it and publish unflagged
+        logger.warning("[article-review] language-leak check failed, skipped: %s", exc)
+
     # 2. LLM: per-article content fabrication (a fabrication outranks a dead-link flag).
     grade_fn = grade or (lambda p: grade_articles(
         p, judge_model=judge_model, fallback_model=fallback_model))
@@ -276,8 +397,7 @@ def auto_remediate(paper: dict, *, link_ok=None, grade=None,
     for ref, info in flags.items():
         it = resolve_ref(paper, ref)
         if it is not None:
-            it["_qc"] = {"flag": info["flag"], "reason": info["reason"],
-                         "by": "per-article gate"}
+            it["_qc"] = _qc_marker(info["flag"], info["reason"])
 
     reasons = [f"flagged {ref} ({flags[ref]['flag']}): {flags[ref]['reason']}"
                for ref in sorted(flags)]

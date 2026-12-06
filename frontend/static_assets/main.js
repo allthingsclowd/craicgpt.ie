@@ -635,9 +635,10 @@ function kicker(text, tone) {
   return node('div', `kicker kicker--${tone}`, text);
 }
 
-// QUALITY-CONTROL STAMP — the advisory per-article gate (2026-06-19) flags a fabricated
-// or dead-link story with a `_qc` marker instead of dropping it; we publish it WITH this
-// visible warning banner so readers see the caveat. Returns null when the item is clean.
+// QUALITY-CONTROL STAMP — the advisory per-article gate (2026-06-19) flags a fabricated,
+// dead-link or language-leak story with a `_qc` marker instead of dropping it; we publish
+// it WITH this visible warning banner so readers see the caveat. Returns null when the
+// item is clean.
 function qcStamp(item) {
   const qc = item && item._qc;
   if (!qc || typeof qc !== 'object') return null;

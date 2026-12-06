@@ -9,7 +9,7 @@ LLM judge that grades the finished edition against an explicit rubric, run via
 
 THE JUDGE IS INDEPENDENT: ``content_cfg.judge_model`` defaults to
 ``m3/mlx/qwen3-coder-next-4bit`` — a *different* model family from the writer
-(Qwen3.8 on the DGX), so it is a genuine second opinion, not the author marking its
+(Qwen4 on the DGX), so it is a genuine second opinion, not the author marking its
 own homework. It runs locally, drives the ``RubricMiddleware`` reviewer-agent loop to
 a clean stop, and falls back ONCE to the cross-box route on a grader error.
 
@@ -326,7 +326,9 @@ def _grade_once(model_name: str, view: str, *, rubric: str = EDITION_RUBRIC,
 
     captured: list[dict] = []
     # A non-thinking route gets no extra kwargs (its template default, as before); a
-    # route that must think (Flash-Next) is pinned to LOW effort with room for it.
+    # thinking route (the Qwen4 routes) gets the level its name pins, with room for it.
+    # temperature=0 holds for the judge's own model (qwen3-coder-next); a Qwen4 route
+    # gets the model card's sampling from the factory instead (it has no 0 mode).
     llm = get_litellm_llm(model_name, temperature=0, **agentic_thinking_kwargs(model_name))
     middleware = RubricMiddleware(
         model=llm,

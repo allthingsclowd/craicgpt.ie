@@ -5,7 +5,7 @@ Deterministic article writer — the harness's editing step.
 
 Editing used to be a deep-agent subagent that wrote the whole edition as one
 giant ``write_file`` tool call. The vLLM/Qwen3.6 tool-call parser (the DGX brain at
-the time; now Qwen3.8) kept mangling
+the time; now Qwen4) kept mangling
 that huge JSON-string argument (truncation, unterminated strings). So we moved
 editing here: small **plain chat → JSON** calls — one for the AI section, one
 per fun story. Small outputs, no tool-call serialisation, robust lenient parse.
@@ -207,12 +207,13 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000) -> str:
         get_litellm_llm, run_with_fallback, thinking_policy)
 
     def _try(model: str) -> str:
-        # Per-ROUTE thinking: off for most, low-effort on for Flash-Next (which drops
-        # digits from identifiers with it off — see providers/litellm.thinking_policy).
+        # Per-ROUTE thinking: off for most, on for the Qwen4 routes at the level the
+        # route name pins (Flash-Next dropped digits from identifiers with it off — see
+        # providers/litellm.thinking_policy).
         extra_body, tokens = thinking_policy(model, max_tokens)
         llm = get_litellm_llm(
             model,
-            temperature=None,
+            temperature=None,  # the configured one; Qwen4 gets the model card's set
             max_tokens=tokens,
             extra_body=extra_body,
         )
@@ -238,15 +239,19 @@ def _default_generate(
 
     Thinking follows :func:`providers.litellm.thinking_policy`: OFF for most routes (the
     Qwen routes otherwise emit a long ``<think>`` preamble that consumes the output
-    budget before any JSON appears), LOW-effort ON for Flash-Next, with the reasoning
-    given its own extra budget and returned separately by vLLM's reasoning parser.
+    budget before any JSON appears), ON for the Qwen4 routes at the level the route
+    name pins (low by default), with the reasoning given its own extra budget and
+    returned separately by vLLM's reasoning parser.
 
     The local model occasionally returns JSON the lenient parser can't recover (an
     unterminated string, a stray control char, a truncated tail). Rather than HOLD
     the whole edition on a single bad sample, **re-sample up to ``attempts`` times**
     — the write temperature is > 0, so each retry is a genuinely different
     completion (and we nudge it up on retries to vary even if the configured
-    temperature is 0). This is the same fail-soft spirit as the rest of the desk.
+    temperature is 0). On a Qwen4 route the temperature asked for here is not what is
+    sent: ``get_litellm_llm`` sends the model card's set (1.0 / top_p 0.95 when
+    thinking), so every sample there is at 1.0 and the nudge only reaches the fallback.
+    This is the same fail-soft spirit as the rest of the desk.
 
     ``schema`` (optional) is a strict ``response_format`` for the role being
     written — see :func:`_article_schema`. Passing one does two things:
@@ -272,7 +277,8 @@ def _default_generate(
         last_err: Optional[Exception] = None
         for n in range(attempts):
             # First try at the configured temperature; retries nudge it up so the
-            # re-sample differs even if the default were 0 (deterministic).
+            # re-sample differs even if the default were 0 (deterministic). A Qwen4 route
+            # ignores both: the factory sends the model card's sampling by route name.
             temp = None if n == 0 else max(content_cfg.temperature, 0.4) + 0.1 * n
             thinking_body, tokens = thinking_policy(model, max_tokens)
             llm = get_litellm_llm(

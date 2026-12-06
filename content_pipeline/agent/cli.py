@@ -320,6 +320,7 @@ def cmd_run(args) -> int:
                     # Written since the sections were introduced, but read by nothing
                     # until now — a per-section fall-back to English went unreported.
                     degraded[lang] = f"sections kept English: {', '.join(holds)}"
+                _flag_translation_leaks(translated, lang, degraded)
                 tkey = publish_paper(copy.deepcopy(translated), date_iso, live=False, language=lang)
                 with open(_draft_path(date_iso, lang), "w", encoding="utf-8") as fh:
                     json.dump(translated, fh, indent=2, ensure_ascii=False)
@@ -331,6 +332,33 @@ def cmd_run(args) -> int:
         if degraded:
             _notify_safe("translation_degraded", date_iso, degraded=degraded, vid=vid)
     return 0
+
+
+def _flag_translation_leaks(translated: dict, lang: str, degraded: dict[str, str]) -> None:
+    """Stamp a translated edition's language leaks and note them in ``degraded[lang]``.
+
+    The Qwen4 writer sometimes glues a Chinese word into the prose (QwenLM/Qwen4#15), and
+    no judge reads a translation. Each leaking article gets the QC banner and the words
+    join that language's ``translation_degraded`` event, after any note already there.
+
+    ADVISORY, and that includes this function failing. Its two callers both run it inside
+    a per-language ``try``: :func:`cmd_run` (an exception would mark the language failed
+    and skip its draft) and :func:`_publish_translations_live` on a re-translation (an
+    exception would skip that language's live publish). So it never raises — a crash in
+    the check is logged and the language publishes unflagged."""
+    try:
+        from content_pipeline.agent.article_review import (
+            describe_leaks,
+            stamp_language_leaks,
+        )
+
+        leaks = stamp_language_leaks(translated, lang)
+        if leaks:
+            note = describe_leaks(leaks)
+            logging.warning("[cli] %s translation: %s", lang, note)
+            degraded[lang] = "; ".join(filter(None, [degraded.get(lang), note]))
+    except Exception as exc:  # noqa: BLE001 — a check must never cost a language its edition
+        logging.warning("[cli] %s language-leak check failed, skipped: %s", lang, exc)
 
 
 def _notify_safe(event: str, date_iso: str, **kw) -> None:
@@ -360,7 +388,8 @@ def _notify_safe(event: str, date_iso: str, **kw) -> None:
                 f"CraicGPT {date_iso}: fun desk shipped without a comedian",
                 kw["text"], vid=kw.get("vid"))
         elif event == "translation_degraded":
-            # A language published as (partly) English, or was skipped. Silent until
+            # A language published as (partly) English, published with a stray Chinese
+            # word in it (the advisory language-leak check), or was skipped. Silent until
             # now: translation_holds was written and read by nothing, validate_paper
             # passes an English-shipped paper, and the freshness canary probes only
             # the English URL — so a bad translation day left no trace anywhere.
@@ -467,8 +496,18 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
     (``retranslate_from`` set) the cleaned English edition is re-translated first, since
     dropping a story changes counts/layout. Best-effort + ISOLATED per language: a failure
     (or a language not generated today) is logged and skipped — it never affects the English
-    publish or the other languages."""
+    publish or the other languages.
+
+    A re-translation is new writer prose that never passed ``cmd_run``'s loop, so it gets
+    the same advisory language-leak check here (:func:`_flag_translation_leaks`): stamped,
+    reported, published. The report is its own ``translation_degraded`` event, carrying
+    only the leaks, and it has no ``vid`` (this path is not given one): so it is not
+    suppressed by ``cmd_run``'s event for the edition (which has a vid; the digest shows
+    both), and it goes out once per date — a second remediation on the same date is not
+    reported again. A promoted draft was checked when ``cmd_run`` staged it and is not
+    checked or reported again."""
     out: dict = {}
+    degraded: dict[str, str] = {}   # lang → its leak note, for one translation_degraded event
     for lang in content_cfg.languages:
         if lang == content_cfg.source_language:
             continue
@@ -476,6 +515,7 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
             if retranslate_from is not None:
                 from content_pipeline.generate.translate import translate_paper
                 paper = translate_paper(retranslate_from, lang)
+                _flag_translation_leaks(paper, lang, degraded)
             else:
                 paper = _load_draft(date_iso, lang)   # narrated local draft, else preview S3 copy
             rc = _publish_paper_live(date_iso, paper, language=lang, note=f"translation [{lang}]")
@@ -483,6 +523,8 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
         except Exception as exc:  # noqa: BLE001 — one language never sinks the English publish
             logging.warning("[cli] translation %s live publish skipped: %s", lang, exc)
             out[lang] = f"skipped: {exc}"
+    if degraded:
+        _notify_safe("translation_degraded", date_iso, degraded=degraded)
     return out
 
 

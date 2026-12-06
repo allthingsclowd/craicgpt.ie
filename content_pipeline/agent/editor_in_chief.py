@@ -11,7 +11,7 @@ TUTORIAL: create_deep_agent in three lines
 A deep agent is the planning tool (``write_todos``), a virtual filesystem, and
 subagent delegation (``task``) wrapped around a tool-calling model. We pass our
 four subagents and the house system prompt; deepagents wires the rest. The model
-is any LangChain chat model — here, a local open-source Qwen3.8 reached through
+is any LangChain chat model — here, a local open-source Qwen4 reached through
 the grazlab LiteLLM proxy, with a cross-box local fallback supplied by the caller.
 
 Open source only: no LangSmith, no hosted platform. The agent's plan, subagent
@@ -104,15 +104,21 @@ def _read_editor_cv() -> str:
 def build_brain(model_name: Optional[str] = None) -> BaseChatModel:
     """Return the tool-calling model that drives the agent loop.
 
-    Defaults to the configured brain route (DGX vLLM Qwen3.8 — confirmed
+    Defaults to the configured brain route (DGX vLLM Qwen4 — confirmed
     tool-calling-capable). Construction does no network I/O.
 
-    TUTORIAL: reasoning vs tool calls. On a thinking route (Flash-Next) the brain
-    thinks at LOW effort (``agentic_thinking_kwargs``). vLLM's ``--reasoning-parser
-    qwen3`` returns that reasoning in ``reasoning_content``, apart from both
-    ``.content`` and the ``tool_calls`` parsed by ``--tool-call-parser qwen3_xml`` —
+    TUTORIAL: reasoning vs tool calls. On a thinking route (the Qwen4 routes) the brain
+    thinks at the level its route NAME pins (``agentic_thinking_kwargs``): LOW on the
+    default ``…-low`` route, HIGH if ``BRAIN_MODEL`` names the ``…-high`` one (see
+    ``content_config.brain_model`` for that trade-off). vLLM's ``--reasoning-parser
+    qwen4`` returns that reasoning in ``reasoning_content``, apart from both
+    ``.content`` and the ``tool_calls`` parsed by ``--tool-call-parser qwen4`` —
     so the deep agent's tool loop never sees it. Other routes get no thinking flag
     at all, i.e. exactly the template default they always ran on.
+
+    Sampling: no temperature is passed, so a non-Qwen4 brain runs at the configured
+    ``CONTENT_TEMPERATURE``; a Qwen4 brain gets the model card's set from the factory
+    (``providers.litellm.sampling_for``: 1.0 / top_p 0.95 when thinking).
     """
     model = model_name or content_cfg.brain_model
     return get_litellm_llm(model, **agentic_thinking_kwargs(model))

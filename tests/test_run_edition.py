@@ -189,10 +189,10 @@ def test_run_edition_replaces_off_brand_persona():
 
 def test_run_edition_stamps_model_attribution():
     paper = run_edition("2026-06-02", generated_at="t", agent=_FakeAgent(_edition()),
-                        text_model="dgx/vllm/qwen3.8-flash-next-fp4",
+                        text_model="dgx/vllm/qwen4-35b-a3b-nvfp4-low",
                         image_generate=lambda p: ("/tmp/x.png", "m3/comfy/flux-2-dev"))
-    assert paper["ai"]["headliner"]["_text_model"] == "dgx/vllm/qwen3.8-flash-next-fp4"
-    assert paper["fun"][0]["_text_model"] == "dgx/vllm/qwen3.8-flash-next-fp4"
+    assert paper["ai"]["headliner"]["_text_model"] == "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+    assert paper["fun"][0]["_text_model"] == "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
     # image model is whatever actually generated the image.
     assert paper["fun"][0]["_image_model"] == "m3/comfy/flux-2-dev"
 
@@ -255,13 +255,13 @@ def test_run_edition_grades_with_rubric_when_grade_provided():
     def fake_grade(paper):
         seen["got_fun"] = len(paper.get("fun", []))   # graded the COMPILED paper
         return {"verdict": "APPROVE", "reasons": [], "result": "satisfied",
-                "judge_model": "m3/mlx/qwen3.6-35b-a3b-unsloth-8bit"}
+                "judge_model": "m3/mlx/qwen3-coder-next-4bit"}
 
     paper = run_edition("2026-06-02", generated_at="t", agent=_FakeAgent(_edition()),
                         grade=fake_grade)
     assert seen["got_fun"] == 5                         # judged after the harness trimmed to 5
     assert paper["edition"]["rubric"]["verdict"] == "APPROVE"
-    assert paper["edition"]["rubric"]["judge_model"].endswith("qwen3.6-35b-a3b-unsloth-8bit")
+    assert paper["edition"]["rubric"]["judge_model"].endswith("qwen3-coder-next-4bit")
     kinds = [e["kind"] for e in paper["context"]["agent_trace"]]
     assert "rubric" in kinds                            # the drawer will show the judge step
 

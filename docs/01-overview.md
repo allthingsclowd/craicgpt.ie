@@ -42,7 +42,7 @@ site is both a working newspaper and a live deep-agents tutorial.
 │                 tools: web_search (Serper) · fetch_page · validate_link      │
 │   2. CURATE     deterministic: merge curated feeds, drop grim/recent/dupe/   │
 │                 unreachable, HOLD if a desk is below its integrity floor     │
-│   3. WRITE      deterministic: generate/writer.py → prose (LiteLLM Qwen3.8)  │
+│   3. WRITE      deterministic: generate/writer.py → prose (LiteLLM Qwen4)    │
 │   4. IMAGES     deterministic: a cartoon per article, of a gag per article  │
 │   5. COMPILE    compile.py → schema-v3 paper_content.json                    │
 │   5b. OKF       deterministic: content_pipeline/okf builds the curated        │
@@ -54,7 +54,7 @@ site is both a working newspaper and a live deep-agents tutorial.
         ▼  6. JUDGE (in-pipeline) — rubric_review.grade_edition: a deepagents
            RubricMiddleware grades the finished ENGLISH edition (harmless/on-brand/
            attributed) ONCE on an INDEPENDENT local judge (qwen3-coder-next, M3 :8087 —
-           distinct from the writer's Qwen3.8), cross-box fallback. GROUNDED ON THE
+           distinct from the writer's Qwen4), cross-box fallback. GROUNDED ON THE
            OKF BUNDLE: the judge checks against the code-verified research, not its
            training data, so fresh stories aren't false-flagged as "made up"
         │
@@ -201,8 +201,8 @@ python -m content_pipeline.agent.cli validate --date 2026-06-05 --check-links
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `LITELLM_BASE_URL` | The one proxy that fronts the fleet | grazlab proxy |
-| `BRAIN_MODEL` | Research-agent route (needs tool-calling) | `dgx/vllm/qwen3.8-flash-next-fp4` |
-| `WRITE_MODEL` | Prose-writing route | `dgx/vllm/qwen3.8-flash-next-fp4` |
+| `BRAIN_MODEL` | Research-agent route (needs tool-calling) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` |
+| `WRITE_MODEL` | Prose-writing route | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` |
 | `IMAGE_MODEL` | Image route for the leads + fun desk | `m3/comfy/qwen-image-2.1` |
 | `IMAGE_FALLBACK_MODEL` | Per-image fallback (shares 2.1's encoder + VAE; no reload) | `m3/comfy/qwen-image-2.1-turbo` |
 | `IMAGE_THUMBNAIL_MODEL` / `IMAGE_THUMBNAIL_FALLBACK_MODEL` | The 10 AI shorts: Turbo first, 2.1 behind | `m3/comfy/qwen-image-2.1-turbo` / `m3/comfy/qwen-image-2.1` |

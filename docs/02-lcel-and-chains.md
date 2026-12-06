@@ -29,7 +29,7 @@ prompt = ChatPromptTemplate.from_messages([
     ("human", "Write today's headliner from these candidates:\n{candidates}"),
 ])
 
-llm = get_litellm_llm("dgx/vllm/qwen3.8-flash-next-fp4")   # any route on the LiteLLM proxy
+llm = get_litellm_llm("dgx/vllm/qwen4-35b-a3b-nvfp4-low")   # any route on the LiteLLM proxy
 chain = prompt | llm | StrOutputParser()
 
 headline = chain.invoke({"candidates": "..."})
@@ -37,7 +37,7 @@ headline = chain.invoke({"candidates": "..."})
 
 `get_litellm_llm` returns a `ChatOpenAI` pointed at the grazlab LiteLLM proxy — see
 [04-multi-provider-setup.md](04-multi-provider-setup.md). The only thing that changes
-between "Qwen3.8 on the DGX" and "Qwen3.8 on the M3" is the route string you pass.
+between "Qwen4 on the DGX" and "Qwen4 on the M3" is the route string you pass.
 
 ---
 
@@ -47,6 +47,8 @@ The writers want JSON (`{"headliner": …, "subarticles": […], "shorts": […]
 models are *mostly* good at it but not perfectly. So the harness asks for compact JSON in
 the prompt and parses it **leniently** — and if the model returns something unparseable it
 **re-samples** (a few times, temperature-nudged) rather than failing the whole edition.
+(On a Qwen4 route the nudge is moot: the provider sends the model card's sampling,
+temperature 1.0, on every sample. See "Using Qwen4" in `AGENTS.md`.)
 
 ```python
 # content_pipeline/generate/writer.py  (simplified)
@@ -106,7 +108,7 @@ from content_pipeline.providers.litellm import run_with_fallback
 
 result = run_with_fallback(
     lambda model: (prompt | get_litellm_llm(model) | StrOutputParser() | RunnableLambda(loads_lenient)).invoke(inputs),
-    local_model="dgx/vllm/qwen3.8-flash-next-fp4",
+    local_model="dgx/vllm/qwen4-35b-a3b-nvfp4-low",
     fallback_model="m3/mlx/qwen3.8-27b-8bit",
     validate=lambda out: bool(out and out.get("headliner")),   # empty/garbage → fall back
 )

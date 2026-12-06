@@ -97,7 +97,7 @@ run_edition (content_pipeline/agent/editor_in_chief.py)
    │
    ├─ 3. WRITE (deterministic) — generate/writer.py turns candidates into prose
    │      (AI section in one JSON call; each fun story in Graham's voice, crediting
-   │      the creator). LiteLLM brain/writer = DGX Qwen3.8-Flash-Next NVFP4, M3 cross-box fallback.
+   │      the creator). LiteLLM brain/writer = DGX Qwen4-35B-A3B NVFP4 (`-low`), M3 cross-box fallback.
    │      MOTO items carry a hard "this is a BIKE, never a car" constraint + a
    │      car-noun check with ONE re-write (writer.car_words_in).
    │      _snap_ai_sources forces every written source_url onto a validated candidate.
@@ -351,12 +351,28 @@ show and the TL;DR both top & tail with our own **80s call-sign jingle** (Apple 
 instruments, bounced offline); `podcast_tldr` is a deterministic, word-budgeted **<180s** two-voice headline bulletin.
 
 Any article may also carry an additive, optional **`_qc`** marker
-(`{"flag": "fabrication"|"dead_link", "reason": "...", "by": "per-article gate"}`). The per-article
+(`{"flag": "fabrication"|"dead_link"|"language_leak", "reason": "...", "by": "per-article gate"}`). The per-article
 gate (`agent/article_review.py::auto_remediate`) is **advisory** (2026-06-19): it never drops an
 article or hard-holds the edition — it stamps a flagged story with `_qc`, the edition publishes, the
 frontend renders a **quality-control warning banner** (`main.js::qcStamp` + `.qc-stamp`), and a
 `warn`/`flagged` ops event (`notifications.notify_flagged`) puts it in Graham's 08:00 digest to spot-check. This replaced the old promote-then-floor
 hard-hold that blacked out the whole multilingual edition over one fabricated headliner.
+
+`language_leak` (2026-12-05) is the deterministic third flag: Qwen4, the writer, sometimes glues
+a Chinese word into prose in another language (`Warmwasser制备`; QwenLM/Qwen4#15, 4 answers in
+120 on the DGX route). `article_review.language_leaks` flags an article with a word, in any of
+its prose fields (title, standfirst, body, byline, satire disclaimer), where a Han ideograph
+touches a Latin letter or a digit of a Latin word. English is checked inside `auto_remediate`;
+each translation (never re-judged) by `cli._flag_translation_leaks`, which stamps the article.
+In `cmd_run` the words join that language's note in the edition's `translation_degraded` event.
+When a `remove-and-publish` re-translates the cleaned edition straight to live
+(`_publish_translations_live`), the re-translation is checked too and the leaks go out as a
+separate `translation_degraded` event with no vid: once per date, and beside `cmd_run`'s.
+Advisory on every path, including when the check itself crashes: it logs and the edition
+publishes unflagged.
+Japanese is skipped: Han beside Latin is ordinary there. Not covered: the editor's brief, the
+About page, the podcast banter. Known limits: a hyphen-joined leak (`KI-模型`) passes, and a
+brand really written that way (`小米SU7`) is flagged.
 
 Counts (resolved): **1 headliner + 2 subarticles + 10 shorts** (AI) + **up to 5 fun**
 — all 18 illustrated. 
@@ -399,6 +415,75 @@ Live editions are stored at `s3://<bucket>/content/<YYYY>/<MM>/<DD>/paper_conten
   the **same** `validate_source_link`.
 - Do NOT treat the root `test_*.py` as live tests (stale Lambda-era). Real tests live in `tests/`.
 - Do NOT commit `.env` files.
+- Do NOT send temperature 0 (or any hand-picked sampling) to a Qwen4 route, and do NOT turn
+  its thinking off to save time. See "Using Qwen4" below.
+
+---
+
+## Using Qwen4 (the writer and the research brain)
+
+Qwen4-35B-A3B is the fleet's primary on both boxes since 2026-12-05. Source of truth: the
+fleet catalog (`catalog/models.yaml` in `grazlab-llm-fleet`) and the model card,
+<https://huggingface.co/Qwen/Qwen4-35B-A3B>. Everything below is applied in ONE file,
+`content_pipeline/providers/litellm.py`, by route NAME; a call site only names a route.
+
+**Routes this repo uses.** The name carries the thinking level and the envelope:
+
+| Name | Level | Used here for |
+|---|---|---|
+| `dgx/vllm/qwen4-35b-a3b-nvfp4-low` | pinned low | `WRITE_MODEL` (prose, translation, banter) and `BRAIN_MODEL` (research): scheduled pipeline steps. The proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` |
+| `…-high` | pinned high | not a default. For an interactive or multi-turn agent; the card says low effort fails more often there |
+| the bare name | the engine's default (high) for a caller that sends no level; a caller's keys pass through, and `thinking_policy` here sends it `low` | probes and evals only |
+| any of them + `-long` | same level, the proxy's 1800 s no-retry envelope | long jobs; nothing uses one today, and the client timeout here stays `CONTENT_REQUEST_TIMEOUT` (floor 360 s on a thinking route), so raise that with it |
+
+Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high`
+(or `WRITE_MODEL=…`). `thinking_policy` reads the level off the name.
+
+**Sampling is the model card's, never the call site's** (`sampling_for`, applied inside
+`get_litellm_llm`, so every text call gets it):
+
+| Mode | When | Sent |
+|---|---|---|
+| Thinking | any pinned name, the bare name with thinking left on, the shimmed Flash-Next name | `temperature: 1.0`, `top_p: 0.95` |
+| Non-thinking | the bare name with `enable_thinking: false`; any name with a top-level `reasoning_effort: "none"` (it overrides the name's level; nothing here sends it) | `temperature: 0.7`, `top_p: 0.8`, `presence_penalty: 1.5` |
+
+- **There is no temperature-0 mode.** A judge, gate or JSON step that passes `temperature=0`
+  gets the card's set when its model is Qwen4. `CONTENT_TEMPERATURE` and the writer's retry
+  nudge do not reach Qwen4 either. Every other model keeps exactly what its call site sent
+  (the judge on `qwen3-coder-next` keeps 0; the 27B fallback keeps `CONTENT_TEMPERATURE`).
+- `top_k`, `min_p` and the repetition penalty are the engines' defaults already (the card's
+  values) and are not sent: they are not OpenAI-standard keys.
+- "Is Qwen4" = the name contains `qwen4`, or is `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`),
+  the retired name the fleet still answers from Qwen4 at low (`is_qwen4_route`).
+
+**Levels.** `xhigh`, `high`, `low`. `medium`, `minimal` and `max` are an HTTP 400 on both
+engines; the card's `off` is a 400 on the DGX (the fleet's measurement; send `none`).
+Thinking off is a top-level `reasoning_effort: "none"`. A level together with
+`enable_thinking: false` is a 400 on vLLM and a 500 on llama.cpp. A pinned name drops a
+caller's `chat_template_kwargs`; a caller's top-level `reasoning_effort` overrides the name,
+so `thinking_policy` always sends a pinned name's own level (and `low` to a bare name). With
+thinking off Qwen4 got a simple arithmetic puzzle wrong that it gets right at low: leave it on.
+
+**Reasoning shares `max_tokens`.** Budget for it: a thinking route gets `+2048`
+(`THINKING_REASONING_TOKENS`, sized at low) and a 360 s client timeout floor, both keyed on
+`LLM_THINKING_MODELS`. Never shrink a budget on a Qwen4 call. `preserve_thinking` is on by
+default: a framework that can should pass the assistant's `reasoning_content` back in
+multi-turn history (nothing here plumbs it).
+
+**Known defect.** Qwen4 sometimes glues a Chinese word into prose in another language
+(QwenLM/Qwen4#15; 4 answers in 120 on the DGX route). The per-article gate flags it
+(`language_leak`, advisory); see "Output JSON Schema" above.
+
+**The judge is a different model, on purpose.** `JUDGE_MODEL` is
+`m3/mlx/qwen3-coder-next-4bit`; `FALLBACK_TEXT_MODEL` is `m3/mlx/qwen3.8-27b-8bit`. Neither
+is Qwen4 and neither takes its sampling. The M3 keeps its other models as alternatives for
+validation and comparison, not defaults: `m3/mlx/qwen3.6-35b-a3b-unsloth-8bit` (Qwen3.6 MoE,
+thinking off; a real route again, not answered by Qwen4, and not a thinking route here),
+`m3/mlx/glm-4.7-flash-8bit`, `m3/mlx/qwen3-vl-30b-a3b-8bit`. One caveat that is the fleet's,
+not this repo's: when the M3 is saturated the proxy falls the judge back to
+`dgx/vllm/qwen4-35b-a3b-nvfp4-low` under the judge's own name. This repo cannot see that
+from the name, so such a call still carries the judge's `temperature: 0` unless the proxy
+rewrites it (`x-litellm-attempted-fallbacks` says when it happened).
 
 ---
 
@@ -418,9 +503,10 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 |----------|----------|---------|
 | `LITELLM_BASE_URL` | No | `https://llm.grazlab.thescriptingpaddy.com/v1` |
 | `LITELLM_API_KEY` | No | `sk-no-key-required` |
-| `BRAIN_MODEL` (research) | No | `dgx/vllm/qwen3.8-flash-next-fp4` |
-| `WRITE_MODEL` (prose) | No | `dgx/vllm/qwen3.8-flash-next-fp4` |
+| `BRAIN_MODEL` (research; the multi-turn agent) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low`. One-line switch to the higher thinking level: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high` (the model card: low effort fails more often in multi-turn agentic work; high is several times slower per turn and the 05:00 budget is not re-measured at it) |
+| `WRITE_MODEL` (prose + translation + banter) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; the proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`) |
 | `JUDGE_MODEL` (rubric judge) | No | `m3/mlx/qwen3-coder-next-4bit` (independent of the writer) |
+| `CONTENT_TEMPERATURE` (a text call that names no temperature) | No | `0.8`. Does not reach a Qwen4 route, which gets the model card's sampling by name ("Using Qwen4" above) |
 | `IMAGE_MODEL` (hero + fun) | No | `m3/comfy/qwen-image-2.1` (40 steps; 148–175s at 1024²) |
 | `IMAGE_FALLBACK_MODEL` (hero + fun, per image) | No | `m3/comfy/qwen-image-2.1-turbo` (fixed 8 steps; shares 2.1's encoder + VAE, so no reload) |
 | `IMAGE_THUMBNAIL_MODEL` (the 10 shorts) | No | `m3/comfy/qwen-image-2.1-turbo` (Graham, 2026-11-02; ~30s at 768²) |
@@ -435,8 +521,8 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 | `ENABLE_NARRATION` | No | `true` |
 | `CRAICGPT_LANGUAGES` (multi-lingual: the daily set) | No | `en,de,es,it,ja,fr` |
 | `CRAICGPT_SOURCE_LANGUAGE` (always generated natively; the rest are translations) | No | `en` |
-| `FALLBACK_TEXT_MODEL` (local cross-box) | No | `m3/mlx/qwen3.8-27b-8bit` (MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error) |
-| `LLM_THINKING_MODELS` (routes that think at `reasoning_effort: low`; all others send `enable_thinking: false`) | No | `dgx/vllm/qwen3.8-flash-next-fp4,dgx/vllm/qwen3.8-flash-next-fp4-long` — Flash-Next mangles identifiers with thinking off (`providers/litellm.thinking_policy`); `""` = none. A thinking route also gets a ≥360 s client timeout |
+| `FALLBACK_TEXT_MODEL` (local cross-box; the writer's AND both judges' fallback) | No | `m3/mlx/qwen3.8-27b-8bit` (MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error). Do not point it at a Qwen4 route: a judge must not fall back onto the writer's model |
+| `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 name: `dgx/vllm/qwen4-35b-a3b-nvfp4` and `m3/llamacpp/qwen4-35b-a3b-q8kxl`, each bare, `-high` and `-low`, each with its `-long` twin; plus the retired `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`) while the fleet still answers it. The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both |
 | `SERPER_API_KEY` | Yes (web_search) | — |
 | `MIN_AI_SOURCES` (hard floor) / `MIN_FUN_SOURCES` (target only since 2026-06-11) | No | `11` / `4` |
 | `AI_FEED_HOURS` | No | `48` |
@@ -466,6 +552,17 @@ The autonomous schedule (`craicgpt_daily_0500` @05:00 generate-and-judge,
 `craicgpt_publish_gate_poll` @06–08, UTC) does the rest — the rubric judge now runs
 **in-pipeline** at generation time, so the old agent-VM `craicgpt-review.timer` is retired.
 The daily workflow `craicgpt_daily_content` (v3) chains **generate → narrate → gate**.
+
+### Text routes in prod (Qwen4, 2026-12-05) — the env moves AFTER the merge
+
+Qwen4-35B-A3B replaced Qwen3.8-Flash-Next as the fleet's primary. The code defaults name
+`dgx/vllm/qwen4-35b-a3b-nvfp4-low`, but `/etc/craicgpt.env` on `.75` sets `WRITE_MODEL` and
+`BRAIN_MODEL` itself (to the retired `dgx/vllm/qwen3.8-flash-next-fp4`, as of 2026-12-05), and
+env beats the default. That file does not set `LLM_THINKING_MODELS`, so the code's default set
+is the one in force: the retired name stays in it (`_RETIRED_THINKING_ROUTES` in
+`providers/litellm.py`) and that is what keeps the 05:00 run's `+2048` headroom and 360 s timeout
+until the env moves. To finish the move: set both keys to the new name (or delete them), THEN
+remove `_RETIRED_THINKING_ROUTES`. Not the other way round.
 
 ### Image routes in prod (#154) — the env must move WITH the merge
 
