@@ -120,6 +120,18 @@ def test_the_judge_is_the_27b_and_the_original_model_validates_when_it_is_down(m
     assert RETIRED_JUDGE not in (cfg.judge_model, cfg.judge_fallback_model)
 
 
+def test_the_judges_fallback_follows_the_writers_fallback_unless_set_on_its_own(monkeypatch):
+    # "The original model" is one route, the stock Qwen4 the writer falls back to: moving
+    # FALLBACK_TEXT_MODEL moves the judges' fallback with it; JUDGE_FALLBACK_MODEL overrides.
+    from content_pipeline.content_config import ContentConfig
+
+    monkeypatch.delenv("JUDGE_FALLBACK_MODEL", raising=False)
+    monkeypatch.setenv("FALLBACK_TEXT_MODEL", "m3/llamacpp/qwen4-35b-a3b-q8kxl-low")
+    assert ContentConfig().judge_fallback_model == "m3/llamacpp/qwen4-35b-a3b-q8kxl-low"
+    monkeypatch.setenv("JUDGE_FALLBACK_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low")
+    assert ContentConfig().judge_fallback_model == "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+
+
 def test_both_judges_fall_back_to_the_judges_fallback(monkeypatch):
     from content_pipeline.agent import article_review, rubric_review
 

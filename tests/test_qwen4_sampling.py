@@ -130,8 +130,11 @@ def test_the_judge_keeps_temperature_zero_and_nothing_else():
     assert _sent(llm) == {"temperature": 0, "top_p": None, "presence_penalty": None}
 
 
-def test_the_judges_fallback_is_the_original_model_and_takes_the_cards_thinking_set():
+def test_the_judges_fallback_is_the_original_model_and_takes_the_cards_thinking_set(monkeypatch):
     from content_pipeline.content_config import ContentConfig
+
+    monkeypatch.delenv("JUDGE_FALLBACK_MODEL", raising=False)
+    monkeypatch.delenv("FALLBACK_TEXT_MODEL", raising=False)
 
     fallback = ContentConfig().judge_fallback_model
     assert fallback == PINNED_LOW
