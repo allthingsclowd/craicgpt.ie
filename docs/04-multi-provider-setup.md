@@ -38,9 +38,9 @@ different model? Change the string. That's the whole multi-provider story.
 
 | Box | Role | Example routes |
 |-----|------|----------------|
-| **DGX Spark** | Research brain + prose (reliable tool-calling) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
-| **M3 Ultra (Mac Studio)** | Images + **independent rubric judge** + **TTS voice clones** (+ the cross-box text fallback) | `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/mlx/qwen3-coder-next-4bit`, `Qwen3-TTS` (mlx-audio), `m3/mlx/qwen3.8-27b-8bit` |
-| **Fallback** | Local cross-box (the proxy has **no** frontier route) | `m3/mlx/qwen3.8-27b-8bit` |
+| **DGX Spark** | The writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
+| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated Qwen4) + images + **independent rubric judge** (+ its fallback) + **TTS voice clones** | `m3/mlxserve/qwen4-35b-a3b-unc-8bit`, `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/mlx/qwen3.8-27b-8bit`, `m3/mlx/qwen3-coder-next-4bit`, `Qwen3-TTS` (mlx-audio) |
+| **Fallback** | Local (the proxy has **no** frontier route): the writer's crosses to the DGX, the judges' stays on the M3 | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer), `m3/mlx/qwen3-coder-next-4bit` (judges) |
 
 Route names come from the fleet catalog (`grazlab-llm-fleet` repo, `catalog/models.yaml`).
 Promoting a new model there makes it reachable here by name — no code change. The proxy
@@ -55,21 +55,26 @@ The config picks a route per *role* (override any with an env var):
 
 ```python
 # content_pipeline/content_config.py
-brain_model         = os.getenv("BRAIN_MODEL",        "dgx/vllm/qwen4-35b-a3b-nvfp4-low")           # research agent loop
-write_model         = os.getenv("WRITE_MODEL",        "dgx/vllm/qwen4-35b-a3b-nvfp4-low")           # article prose
+brain_model         = os.getenv("BRAIN_MODEL",        "m3/mlxserve/qwen4-35b-a3b-unc-8bit")         # research agent loop (abliterated Qwen4)
+write_model         = os.getenv("WRITE_MODEL",        "m3/mlxserve/qwen4-35b-a3b-unc-8bit")         # article prose (abliterated Qwen4)
 image_model         = os.getenv("IMAGE_MODEL",        "m3/comfy/qwen-image-2.1")               # illustrations (leads + fun)
 image_thumbnail_model = os.getenv("IMAGE_THUMBNAIL_MODEL", "m3/comfy/qwen-image-2.1-turbo")  # the 10 shorts
-fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "m3/mlx/qwen3.8-27b-8bit")   # local cross-box fallback
+fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low")   # the writer's cross-box fallback
 ```
 
-- **brain** needs solid tool-calling (it drives the agentic search/curation loop) — the
-  DGX vLLM Qwen4 route is confirmed tool-calling-capable. It runs at the `-low` thinking
-  level, the level the pipeline's time budgets were set at. Qwen4's model card says lower
-  effort fails more often in multi-turn agentic work, so the other level is one line away:
-  `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high` (several times slower per turn, and the
-  research budget has not been re-measured at it).
-- **write** produces the prose. Its cross-box fallback is the M3's Qwen3.8-27B, which handles
-  the small structured calls well — and, crucially, accepts `response_format: json_schema`
+- **brain** needs solid tool-calling (it drives the agentic search/curation loop). Since
+  2026-12-09 it is the abliterated Qwen4 on the M3, the same route as the writer (craicgpt runs
+  on the abliterated model: it is a training website). Its name pins no level, so
+  `thinking_policy` asks it for `low`, the level the pipeline's time budgets were set at. The
+  agent loop has no in-app fallback and the route has no proxy fallback. Asked for `low`, it
+  returned a structured `web_search` call 3/3 on a two-tool prompt (2026-12-09). The way back is
+  one line:
+  `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low`, or `-high` for the higher level (Qwen4's model
+  card says lower effort fails more often in multi-turn agentic work; `-high` is several times
+  slower per turn, and the research budget has not been re-measured at it).
+- **write** produces the prose: since 2026-12-09 the abliterated Qwen4 (refusals removed) on the
+  M3, behind mlx-serve. Its cross-box fallback is stock Qwen4 on the DGX (the writer until then),
+  which handles the small structured calls well — and, crucially, accepts `response_format: json_schema`
   (the older 3.6 route *stalls* on a schema rather than erroring, which is worse than failing).
 - **image** is Qwen-Image 2.1 (7B DiT + Qwen3-VL-8B encoder, BF16, via ComfyUI on the M3) at
   40 steps for the leads and the fun desk, and its 8-step sibling **2.1-Turbo** for the ten
@@ -108,7 +113,8 @@ Sampling is the second per-model quirk, and it lives in the same file. Qwen4's m
 gives two sampling sets and no temperature-0 mode, so `get_litellm_llm` sends a Qwen4 route
 the card's set whatever the call site asked for (`sampling_for`: temperature 1.0 / top_p 0.95
 when thinking; 0.7 / 0.8 / presence_penalty 1.5 when not). Every other model keeps the
-temperature its call site passed: the judge's 0, the fallback's configured 0.8.
+temperature its call site passed: the judges' 0 (the 27B and its coder-next fallback). The writer
+and its fallback are both Qwen4, so the configured 0.8 reaches no default route today.
 
 This is the v3 analogue of v2's `convert_system_message_to_human=True` Gemini quirk — a
 single place to encode "what this particular model needs", without leaking it into the
@@ -125,7 +131,7 @@ the fallback route — recording which model actually ran (honest attribution) a
 failed (so the eval loop can turn it into a regression case).
 
 > **There is no frontier in this system.** The grazlab proxy serves local routes only, so
-> "fallback" means *the other box* — the DGX's work retried on the M3. `claude-sonnet-4-6`
+> "fallback" means *the other box* — the writer's work on the M3 retried on the DGX. `claude-sonnet-4-6`
 > was carried in these docs as a fallback for a while and was always a DEAD route (HTTP 400).
 > The contract is open-source top to bottom, not open-source-with-a-safety-net.
 
@@ -152,13 +158,15 @@ If both attempts fail it raises — never a silent dud. See
 LITELLM_BASE_URL=https://llm.grazlab.thescriptingpaddy.com/v1
 LITELLM_API_KEY=sk-no-key-required
 
-BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low   # agent loop; -high is the documented alternative
-WRITE_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low
+BRAIN_MODEL=m3/mlxserve/qwen4-35b-a3b-unc-8bit   # agent loop; the abliterated Qwen4, same as the writer
+WRITE_MODEL=m3/mlxserve/qwen4-35b-a3b-unc-8bit   # the abliterated Qwen4
 IMAGE_MODEL=m3/comfy/qwen-image-2.1
 IMAGE_FALLBACK_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_FALLBACK_MODEL=m3/comfy/qwen-image-2.1
-FALLBACK_TEXT_MODEL=m3/mlx/qwen3.8-27b-8bit
+FALLBACK_TEXT_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low   # the writer's cross-box fallback
+JUDGE_MODEL=m3/mlx/qwen3.8-27b-8bit                  # both judges
+JUDGE_FALLBACK_MODEL=m3/mlx/qwen3-coder-next-4bit    # both judges' one fallback; never a Qwen4 route
 
 SERPER_API_KEY=...                  # web_search via Serper.dev (doc 05)
 
@@ -174,7 +182,7 @@ AWS_SECRET_ACCESS_KEY=...
 
 No grazlab? Stand up LiteLLM in front of whatever you have (Ollama, vLLM, an MLX server, a
 a hosted-provider key) and point `LITELLM_BASE_URL` at it. Name your routes in LiteLLM's config,
-then set `BRAIN_MODEL`/`WRITE_MODEL`/`IMAGE_MODEL`/`FALLBACK_TEXT_MODEL` to those names.
+then set `BRAIN_MODEL`/`WRITE_MODEL`/`IMAGE_MODEL`/`FALLBACK_TEXT_MODEL`/`JUDGE_MODEL`/`JUDGE_FALLBACK_MODEL` to those names.
 The engine code doesn't change — that's the point of routing by name through one proxy.
 
 ---

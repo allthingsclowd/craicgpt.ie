@@ -76,14 +76,21 @@ logger = logging.getLogger(__name__)
 # `enable_thinking: false` (the agent loops, brain and rubric judge, send no flag).
 THINKING_REASONING_TOKENS = 2048
 _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
+# The abliterated Qwen4 on the M3's mlx-serve (the writer and brain since 2026-12-09). Its
+# name pins no level and its thinking is OFF unless asked, so it is a thinking route here
+# bare and `-long` only: thinking_policy asks it for `low`, the level the stock `-low` route
+# ran this pipeline at. Measured 2026-12-09 through the proxy: asked for `low` it reasoned in
+# 38 characters (right answer), and this repo's writer ran a fun story in 3.2 s and a German
+# translation in 3.7 s, no fallback, no Chinese (one call each).
+_UNPINNED_THINKING_ROUTES = ("m3/mlxserve/qwen4-35b-a3b-unc-8bit",)
 # TRANSITIONAL: Flash-Next's retired name. The fleet still answers it (from Qwen4, at
 # low), so it takes Qwen4's thinking headroom AND Qwen4's sampling (is_qwen4_route).
 # /etc/craicgpt.env on .75 sets WRITE_MODEL / BRAIN_MODEL itself (it named this
 # route when this was written), and every craicgpt task pulls this branch before it
 # runs: the code lands before the env moves. Delete this entry once the env names a
 # Qwen4 route.
-# NOT in this list: m3/mlx/qwen3.6-35b-a3b-unsloth-8bit. That name is a real route again,
-# kept as an M3 alternative (Qwen3.6 MoE, thinking off) for validation, not a default.
+# NOT in this list: m3/mlx/qwen3.6-35b-a3b-unsloth-8bit, the Qwen3.6 MoE (thinking off),
+# parked by the fleet on 2026-12-09.
 _RETIRED_THINKING_ROUTES = ("dgx/vllm/qwen3.8-flash-next-fp4",)
 # The levels the fleet pins by route name (Qwen4 also takes `xhigh`; no route pins it).
 _PINNED_EFFORTS = ("high", "low")
@@ -94,7 +101,9 @@ _DEFAULT_THINKING_MODELS = ",".join(
      for base in _QWEN4_ROUTES
      for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
      for envelope in ("", _LONG_SUFFIX)]
-    + [f"{base}{envelope}" for base in _RETIRED_THINKING_ROUTES for envelope in ("", _LONG_SUFFIX)]
+    + [f"{base}{envelope}"
+       for base in (*_UNPINNED_THINKING_ROUTES, *_RETIRED_THINKING_ROUTES)
+       for envelope in ("", _LONG_SUFFIX)]
 )
 
 # The level sent to a thinking route whose name pins none: what Flash-Next ran at.

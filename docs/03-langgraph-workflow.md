@@ -126,7 +126,8 @@ The live system doesn't keep a process paused for hours, and it no longer needs 
 fleet of reviewer agents. Instead the **judgement runs in-pipeline**: as the last build
 step, a LangChain `deepagents` **`RubricMiddleware`** grades the finished edition against an
 explicit publish rubric (harmless / on-brand / attributed) on an **independent** local model
-(`qwen3-coder-next` — Qwen3-Coder-Next 80B-A3B on the M3, distinct from the writer's Qwen4),
+(Qwen3.8-27B dense on the M3 since 2026-12-09, `qwen3-coder-next` behind it — distinct from
+the writer's Qwen4),
 writing the result to `verdict-rubric.json`. A
 separate, idempotent **gate** (`cli gate`) then publishes live only on the **rubric
 `APPROVE` + host structural validation + a live link-check**. Same human-in-the-loop
@@ -152,7 +153,7 @@ rec = TraceRecorder()
 rec.plan(["research fun news", "research AI landscape"])
 rec.delegate("ai-landscape-researcher", "rank the day's top 13 AI stories")
 rec.tool_call("web_search", "q=OpenAI", result="OpenAI ships … https://…")
-rec.model_route("write", "dgx/vllm/qwen4-35b-a3b-nvfp4-low")
+rec.model_route("write", "m3/mlxserve/qwen4-35b-a3b-unc-8bit")
 # ...plus extract_trace(messages) turns a real run's tool calls into the same shape.
 agent_trace = extract_trace(result["messages"]) + rec.as_list()
 ```

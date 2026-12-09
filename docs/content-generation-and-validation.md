@@ -32,7 +32,7 @@ flowchart TD
     subgraph VAL["5 · VALIDATE & JUDGE  (3 layers, all grounded on the OKF bundle)"]
         LINK["L1 deterministic — validate_source_link (dead-link net) + review.validate_paper (structure/counts)"]:::gate
         ART["L2 per-article gate — article_review.auto_remediate<br/>fabrication (LLM, OKF-grounded): flag only CONTRADICTS/INVENTS-BEYOND ground truth<br/>DROP bad → PROMOTE a valid story to headliner → publish remainder"]:::gate
-        RUB["L3 edition rubric — rubric_review.grade_edition<br/>independent judge (qwen3-coder-next) on the OKF bundle (publish-safety)"]:::gate
+        RUB["L3 edition rubric — rubric_review.grade_edition<br/>independent judge (Qwen3.8-27B) on the OKF bundle (publish-safety)"]:::gate
     end
     PUB["6 · PUBLISH — publish_paper → preview/ (draft, images→https)<br/>→ craicgpt_publish_gate (rubric APPROVE / HITL / passive) → content/ (live)"]:::pub
 
@@ -112,7 +112,7 @@ gates** so both grounded gates read the same research. Concepts join to articles
   http, qualifies; if a promoted lead lacks an image, `run_edition` regenerates one).
   It hard-holds **only** when nothing valid remains or the structural floor can't be met.
 - **L3 — edition rubric** (`agent/rubric_review.grade_edition`): an independent judge
-  (a different family from the writer — `qwen3-coder-next`, cross-box fallback) grades
+  (not the writer's Qwen4 — Qwen3.8-27B, `qwen3-coder-next` its one fallback) grades
   the finished edition against `EDITION_RUBRIC`, grounded on the flattened OKF bundle —
   a publish-**safety** check (harmless / on-brand / attributed / substantive), not a
   fact re-check.

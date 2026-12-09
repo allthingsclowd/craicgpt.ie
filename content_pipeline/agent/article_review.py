@@ -179,7 +179,7 @@ def grade_articles(paper: dict, *, judge_model: Optional[str] = None,
     that exist in the paper are returned (a hallucinated ref from the judge is
     ignored)."""
     judge = judge_model or content_cfg.judge_model
-    fallback = fallback_model or content_cfg.fallback_text_model
+    fallback = fallback_model or content_cfg.judge_fallback_model
     view = _labelled_view(paper)
     valid_refs = set(article_refs(paper))
 

@@ -6,6 +6,11 @@ thinking. These pin that the policy turns thinking on ONLY for the thinking rout
 (now the Qwen4 primaries, plus Flash-Next's retired name while the fleet still answers
 it), that the level follows a pinned route NAME, and that every writer / translate /
 judge / brain call site routes through it.
+
+Since 2026-12-09 the writer is the ABLITERATED Qwen4 on the M3 (Graham: "Use abliterated
+models for craicgpt demo content generation"; "Craicgpt should be on the abliterated model"),
+whose name pins no level, and so is the research brain; the stock Qwen4 `-low` is the writer's
+one net; the judge is Qwen3.8-27B with qwen3-coder-next behind it, never a Qwen4 route.
 """
 
 import pytest
@@ -20,10 +25,14 @@ from content_pipeline.providers.litellm import (
 )
 
 # The default writer + brain route: the thinking route every call site is checked against.
-WRITER = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+WRITER = "m3/mlxserve/qwen4-35b-a3b-unc-8bit"
+# The stock Qwen4 on the DGX: the writer's fallback.
+STOCK_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+JUDGE = "m3/mlx/qwen3.8-27b-8bit"
+JUDGE_FALLBACK = "m3/mlx/qwen3-coder-next-4bit"
 RETIRED_FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
 QWEN4_BASES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
-OTHER = "m3/mlx/qwen3.8-27b-8bit"
+OTHER = JUDGE  # any non-Qwen4 route
 ON = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "low"}
 ON_HIGH = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "high"}
 OFF = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -75,6 +84,58 @@ def test_the_default_writer_and_brain_are_thinking_routes(monkeypatch):
     assert cfg.write_model == cfg.brain_model == WRITER
     assert cfg.write_model in thinking_models()
     assert cfg.brain_model in thinking_models()
+
+
+def test_the_abliterated_writer_is_asked_to_think_low_and_takes_the_card_sampling():
+    # Its name pins no level and its thinking is OFF unless asked (fleet catalog), so
+    # it must be in the thinking set to get the level the stock `-low` route ran at.
+    from content_pipeline.providers.litellm import is_qwen4_route
+
+    assert thinking_policy(WRITER, 10) == (ON, 10 + THINKING_REASONING_TOKENS)
+    assert thinking_policy(WRITER + "-long", 10)[0] == ON
+    assert request_timeout_for(WRITER) >= THINKING_MIN_TIMEOUT_S
+    assert is_qwen4_route(WRITER)
+
+
+def test_the_judge_is_the_27b_and_no_judge_lands_on_the_writers_model(monkeypatch):
+    # The writer is Qwen4 (abliterated) and its one net is Qwen4 (stock, the proxy gives
+    # the abliterated route none). So neither judge, nor the judges' fallback, is Qwen4:
+    # a judge can never grade text its own weights wrote.
+    from content_pipeline.content_config import ContentConfig
+    from content_pipeline.providers.litellm import is_qwen4_route
+
+    for var in ("WRITE_MODEL", "BRAIN_MODEL", "JUDGE_MODEL", "FALLBACK_TEXT_MODEL",
+                "JUDGE_FALLBACK_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    cfg = ContentConfig()
+    assert cfg.judge_model == JUDGE
+    assert cfg.judge_fallback_model == JUDGE_FALLBACK
+    assert cfg.fallback_text_model == STOCK_LOW
+    assert is_qwen4_route(cfg.write_model) and is_qwen4_route(cfg.fallback_text_model)
+    assert not is_qwen4_route(cfg.judge_model)
+    assert not is_qwen4_route(cfg.judge_fallback_model)
+    assert cfg.judge_fallback_model != cfg.judge_model
+
+
+def test_both_judges_fall_back_to_the_judges_fallback_not_the_writers(monkeypatch):
+    from content_pipeline.agent import article_review, rubric_review
+
+    seen = []
+
+    def _fake_run_with_fallback(fn, *, local_model, fallback_model, validate=None):
+        seen.append(fallback_model)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(article_review, "run_with_fallback", _fake_run_with_fallback)
+    article_review.grade_articles({"ai": {}, "fun": []})
+    assert seen == [article_review.content_cfg.judge_fallback_model]
+
+    calls = []
+    monkeypatch.setattr(rubric_review, "_grade_once",
+                        lambda model, view: calls.append(model) or {"result": "grader_error"})
+    rubric_review.grade_edition({"ai": {}, "fun": [], "edition": {}})
+    assert calls == [rubric_review.content_cfg.judge_model,
+                     rubric_review.content_cfg.judge_fallback_model]
 
 
 def test_every_qwen4_route_name_is_a_thinking_route():
@@ -229,3 +290,18 @@ def test_brain_on_the_default_route_thinks_low(monkeypatch):
     editor_in_chief.build_brain(OTHER)
     assert calls[0][1]["extra_body"] == ON
     assert calls[1][1] == {}
+
+
+def test_the_generated_by_stamp_names_the_writer_not_the_brain(monkeypatch):
+    # Every published word is written by write_model; the brain only researches. With the
+    # two on different routes, a stamp from the brain would name a model that wrote nothing.
+    from content_pipeline.agent import editor_in_chief
+
+    monkeypatch.setattr(editor_in_chief.content_cfg, "write_model", WRITER)
+    monkeypatch.setattr(editor_in_chief.content_cfg, "brain_model", STOCK_LOW)
+    ai = {"headliner": {}, "subarticles": [{}], "shorts": [{}]}
+    fun, brief = [{}], {"body": "the brief"}  # an empty (failed) brief is left unstamped
+    editor_in_chief._stamp_attribution(ai, fun, text_model=None, image_model="img",
+                                       extras=[brief])
+    stamped = [ai["headliner"], *ai["subarticles"], *ai["shorts"], *fun, brief]
+    assert {item["_text_model"] for item in stamped} == {WRITER}
