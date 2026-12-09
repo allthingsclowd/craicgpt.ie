@@ -7,6 +7,7 @@ never squeezed: all measured in real layout, because a control that outgrows or 
 by the masthead is invisible to a string assertion.
 """
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,33 @@ FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 PAGES = ("index.html", "about.html")
 # Measured as well: the longest translated nav labels (the fault on geek was worst in Italian).
 LOCALISED = ("it/index.html", "de/index.html")
+
+
+def _site(tmp_path: Path) -> Path:
+    """The pages measured, built in a temp dir so ``frontend/`` is left alone: the committed
+    English pages, plus the LOCALISED shells generated from them now, as deploy generates
+    them. ``frontend/<lang>/`` is gitignored (a clean checkout has none, an old one stale
+    copies), so neither it nor ``content/`` (the pipeline's editions) is copied. With no
+    edition served, every page is measured in its "no edition yet" state."""
+    from content_pipeline.agent.i18n_html import META, generate_localized_pages
+
+    skipped = {"content", *META["index.html"]}
+    site = tmp_path / "frontend"
+    shutil.copytree(
+        FRONTEND,
+        site,
+        ignore=lambda d, names: [n for n in names if Path(d) == FRONTEND and n in skipped],
+    )
+    languages = sorted({page.split("/")[0] for page in LOCALISED})
+    generate_localized_pages(str(site), languages=languages, source_language="en")
+    return site
+
+
+def _tree(root: Path) -> list[tuple[str, int, int]]:
+    return sorted(
+        (str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns)
+        for p in root.rglob("*")
+    )
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -58,11 +86,12 @@ def test_switching_language_on_about_stays_on_about():
     assert "return `/${lang}/about.html`" in js
 
 
-def test_no_page_is_wider_than_a_phone_or_its_buttons_smaller_than_a_thumb():
+def test_no_page_is_wider_than_a_phone_or_its_buttons_smaller_than_a_thumb(tmp_path):
     if find_chrome() is None:
         pytest.skip("no Chrome/Chromium to measure layout with")
-    before = sorted(p.name for p in FRONTEND.iterdir())
-    rows = measure(FRONTEND, [f"/{page}" for page in PAGES + LOCALISED])
+    before = _tree(FRONTEND)
+    site = _site(tmp_path)
+    rows = measure(site, [f"/{page}" for page in PAGES + LOCALISED])
     assert len(rows) == len(PAGES + LOCALISED) * len(WIDTHS)
     assert overflowing(rows) == []
     assert undersized(rows) == []
@@ -76,6 +105,6 @@ def test_no_page_is_wider_than_a_phone_or_its_buttons_smaller_than_a_thumb():
     # the theme toggle and the language switcher, on every page at every width
     assert {r.controls for r in rows} == {2}
     with pytest.raises(RuntimeError, match="did not load the site shell"):
-        measure(FRONTEND, ["/no-such-page.html"])
+        measure(site, ["/no-such-page.html"])
     # frontend/ is what gets deployed: the check must leave nothing behind in it.
-    assert sorted(p.name for p in FRONTEND.iterdir()) == before
+    assert _tree(FRONTEND) == before
