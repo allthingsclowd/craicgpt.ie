@@ -6,6 +6,10 @@ thinking. These pin that the policy turns thinking on ONLY for the thinking rout
 (now the Qwen4 primaries, plus Flash-Next's retired name while the fleet still answers
 it), that the level follows a pinned route NAME, and that every writer / translate /
 judge / brain call site routes through it.
+
+Since 2026-12-09 the writer and the brain are the ABLITERATED Qwen4 on the M3 (Graham:
+"Use abliterated models for craicgpt demo content generation"), whose name pins no level,
+the judge is Qwen3.8-27B, and the one net under the writer is the stock Qwen4 on the DGX.
 """
 
 import pytest
@@ -20,7 +24,10 @@ from content_pipeline.providers.litellm import (
 )
 
 # The default writer + brain route: the thinking route every call site is checked against.
-WRITER = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+WRITER = "m3/mlxserve/qwen4-35b-a3b-unc-8bit"
+# The stock Qwen4 on the DGX: the writer's and both judges' fallback.
+STOCK_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+JUDGE = "m3/mlx/qwen3.8-27b-8bit"
 RETIRED_FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
 QWEN4_BASES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
 OTHER = "m3/mlx/qwen3.8-27b-8bit"
@@ -75,6 +82,32 @@ def test_the_default_writer_and_brain_are_thinking_routes(monkeypatch):
     assert cfg.write_model == cfg.brain_model == WRITER
     assert cfg.write_model in thinking_models()
     assert cfg.brain_model in thinking_models()
+
+
+def test_the_abliterated_writer_is_asked_to_think_low_and_takes_the_card_sampling():
+    # Its name pins no level and its thinking is OFF unless asked (fleet catalog), so
+    # it must be in the thinking set to get the level the stock `-low` route ran at.
+    from content_pipeline.providers.litellm import is_qwen4_route
+
+    assert thinking_policy(WRITER, 10) == (ON, 10 + THINKING_REASONING_TOKENS)
+    assert thinking_policy(WRITER + "-long", 10)[0] == ON
+    assert request_timeout_for(WRITER) >= THINKING_MIN_TIMEOUT_S
+    assert is_qwen4_route(WRITER)
+
+
+def test_the_judge_is_the_27b_and_no_judge_falls_back_onto_the_writer(monkeypatch):
+    # FALLBACK_TEXT_MODEL is the writer's net AND both judges' fallback. The writer is
+    # the abliterated build with no proxy fallback, so the net is the stock build on the
+    # other box; the judge is neither of them.
+    from content_pipeline.content_config import ContentConfig
+
+    for var in ("WRITE_MODEL", "BRAIN_MODEL", "JUDGE_MODEL", "FALLBACK_TEXT_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    cfg = ContentConfig()
+    assert cfg.judge_model == JUDGE
+    assert cfg.fallback_text_model == STOCK_LOW
+    assert cfg.fallback_text_model != cfg.write_model
+    assert cfg.judge_model not in {cfg.write_model, cfg.fallback_text_model}
 
 
 def test_every_qwen4_route_name_is_a_thinking_route():
