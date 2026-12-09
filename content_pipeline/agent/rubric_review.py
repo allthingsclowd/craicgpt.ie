@@ -376,7 +376,7 @@ def grade_edition(paper: dict, *, okf: Optional[dict] = None,
 
     if ev is None or ev.get("result") == "grader_error":
         logger.warning("[rubric] judge %s did not produce a usable verdict; "
-                       "retrying on frontier %s", judge, fallback)
+                       "retrying once on %s", judge, fallback)
         used = fallback
         try:
             ev = _grade_once(fallback, view)
