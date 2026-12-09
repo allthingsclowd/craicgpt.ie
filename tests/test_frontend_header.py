@@ -12,8 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from content_pipeline.agent.i18n_html import generate_localized_pages
-
 from tests.phone_overflow import (
     WIDTHS,
     colliding,
@@ -31,21 +29,33 @@ FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 PAGES = ("index.html", "about.html")
 # Measured as well: the longest translated nav labels (the fault on geek was worst in Italian).
 LOCALISED = ("it/index.html", "de/index.html")
-# Generated at deploy time, gitignored: a clean checkout has none, an old one stale copies.
-GENERATED = ("content", "de", "es", "fr", "it", "ja")
 
 
 def _site(tmp_path: Path) -> Path:
-    """``frontend/`` as deploy ships it: the committed pages plus the localised shells
-    generated from them now, built in a temp dir so ``frontend/`` itself is left alone."""
+    """The pages measured, built in a temp dir so ``frontend/`` is left alone: the committed
+    English pages, plus the LOCALISED shells generated from them now, as deploy generates
+    them. ``frontend/<lang>/`` is gitignored (a clean checkout has none, an old one stale
+    copies), so neither it nor ``content/`` (the pipeline's editions) is copied. With no
+    edition served, every page is measured in its "no edition yet" state."""
+    from content_pipeline.agent.i18n_html import META, generate_localized_pages
+
+    skipped = {"content", *META["index.html"]}
     site = tmp_path / "frontend"
     shutil.copytree(
         FRONTEND,
         site,
-        ignore=lambda d, names: [n for n in names if Path(d) == FRONTEND and n in GENERATED],
+        ignore=lambda d, names: [n for n in names if Path(d) == FRONTEND and n in skipped],
     )
-    generate_localized_pages(str(site), languages=["it", "de"], source_language="en")
+    languages = sorted({page.split("/")[0] for page in LOCALISED})
+    generate_localized_pages(str(site), languages=languages, source_language="en")
     return site
+
+
+def _tree(root: Path) -> list[tuple[str, int, int]]:
+    return sorted(
+        (str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns)
+        for p in root.rglob("*")
+    )
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -79,7 +89,7 @@ def test_switching_language_on_about_stays_on_about():
 def test_no_page_is_wider_than_a_phone_or_its_buttons_smaller_than_a_thumb(tmp_path):
     if find_chrome() is None:
         pytest.skip("no Chrome/Chromium to measure layout with")
-    before = sorted(p.name for p in FRONTEND.iterdir())
+    before = _tree(FRONTEND)
     site = _site(tmp_path)
     rows = measure(site, [f"/{page}" for page in PAGES + LOCALISED])
     assert len(rows) == len(PAGES + LOCALISED) * len(WIDTHS)
@@ -97,4 +107,4 @@ def test_no_page_is_wider_than_a_phone_or_its_buttons_smaller_than_a_thumb(tmp_p
     with pytest.raises(RuntimeError, match="did not load the site shell"):
         measure(site, ["/no-such-page.html"])
     # frontend/ is what gets deployed: the check must leave nothing behind in it.
-    assert sorted(p.name for p in FRONTEND.iterdir()) == before
+    assert _tree(FRONTEND) == before
