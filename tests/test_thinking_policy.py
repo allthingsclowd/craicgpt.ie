@@ -10,7 +10,9 @@ judge / brain call site routes through it.
 Since 2026-12-09 the writer is the ABLITERATED Qwen4 on the M3 (Graham: "Use abliterated
 models for craicgpt demo content generation"; "Craicgpt should be on the abliterated model"),
 whose name pins no level, and so is the research brain; the stock Qwen4 `-low` is the writer's
-one net; the judge is Qwen3.8-27B with qwen3-coder-next behind it, never a Qwen4 route.
+one net; the judge is Qwen3.8-27B, and when it is unavailable the original model validates:
+the stock Qwen4 `-low` (Graham, 2026-12-09: "coder-next is not required . If the judge is
+unavailable then use the original model to validate").
 """
 
 import pytest
@@ -29,7 +31,10 @@ WRITER = "m3/mlxserve/qwen4-35b-a3b-unc-8bit"
 # The stock Qwen4 on the DGX: the writer's fallback.
 STOCK_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
 JUDGE = "m3/mlx/qwen3.8-27b-8bit"
-JUDGE_FALLBACK = "m3/mlx/qwen3-coder-next-4bit"
+# When the judge is unavailable the ORIGINAL model validates: the stock Qwen4, never the
+# abliterated build.
+JUDGE_FALLBACK = STOCK_LOW
+RETIRED_JUDGE = "m3/mlx/qwen3-coder-next-4bit"
 RETIRED_FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
 QWEN4_BASES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
 OTHER = JUDGE  # any non-Qwen4 route
@@ -97,10 +102,10 @@ def test_the_abliterated_writer_is_asked_to_think_low_and_takes_the_card_samplin
     assert is_qwen4_route(WRITER)
 
 
-def test_the_judge_is_the_27b_and_no_judge_lands_on_the_writers_model(monkeypatch):
-    # The writer is Qwen4 (abliterated) and its one net is Qwen4 (stock, the proxy gives
-    # the abliterated route none). So neither judge, nor the judges' fallback, is Qwen4:
-    # a judge can never grade text its own weights wrote.
+def test_the_judge_is_the_27b_and_the_original_model_validates_when_it_is_down(monkeypatch):
+    # The judge is independent of the writer (not Qwen4). When it is unavailable the
+    # original model validates: the stock Qwen4 the writer falls back to, never the
+    # abliterated build, and never the retired coder-next.
     from content_pipeline.content_config import ContentConfig
     from content_pipeline.providers.litellm import is_qwen4_route
 
@@ -109,15 +114,13 @@ def test_the_judge_is_the_27b_and_no_judge_lands_on_the_writers_model(monkeypatc
         monkeypatch.delenv(var, raising=False)
     cfg = ContentConfig()
     assert cfg.judge_model == JUDGE
-    assert cfg.judge_fallback_model == JUDGE_FALLBACK
-    assert cfg.fallback_text_model == STOCK_LOW
-    assert is_qwen4_route(cfg.write_model) and is_qwen4_route(cfg.fallback_text_model)
     assert not is_qwen4_route(cfg.judge_model)
-    assert not is_qwen4_route(cfg.judge_fallback_model)
-    assert cfg.judge_fallback_model != cfg.judge_model
+    assert cfg.judge_fallback_model == JUDGE_FALLBACK == cfg.fallback_text_model
+    assert cfg.judge_fallback_model != cfg.write_model
+    assert RETIRED_JUDGE not in (cfg.judge_model, cfg.judge_fallback_model)
 
 
-def test_both_judges_fall_back_to_the_judges_fallback_not_the_writers(monkeypatch):
+def test_both_judges_fall_back_to_the_judges_fallback(monkeypatch):
     from content_pipeline.agent import article_review, rubric_review
 
     seen = []
