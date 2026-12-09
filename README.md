@@ -68,8 +68,8 @@ on a thumbnail.
 **Qwen-Image 2.1 + 2.1-Turbo** (images, BF16 via ComfyUI on the M3 Ultra), and the daily **voice clones** on **Qwen3-TTS** (M3 mlx-audio), all via a
 homelab **LiteLLM** proxy (TTS is a direct call — see *Audio & podcast* below);
 orchestration *and the edition judge* are **LangChain `deepagents` + LangGraph** — the
-rubric judge runs in-pipeline on an **independent** local model (Qwen3.8-27B, with
-`qwen3-coder-next` behind it, distinct from the writer, so it's a true second opinion). No
+rubric judge runs in-pipeline on an **independent** local model (Qwen3.8-27B, distinct from
+the writer, so it's a true second opinion; the stock Qwen4 validates when it is down). No
 LangSmith, no LangGraph Platform.
 
 ---
@@ -132,7 +132,7 @@ flowchart TD
         QWEN["Qwen4-35B-A3B · DGX Spark<br/>the writer fallback"]:::model
         WRITEM["Qwen4-35B-A3B abliterated · M3 :8094<br/>research + writing + banter + translations"]:::model
         IMGM["Qwen-Image 2.1 + Turbo · M3 Ultra<br/>images"]:::model
-        JUDGEM["Qwen3.8-27B · M3 :8086<br/>rubric judge — independent of the writer<br/>qwen3-coder-next behind it"]:::model
+        JUDGEM["Qwen3.8-27B · M3 :8086<br/>rubric judge — independent of the writer<br/>stock Qwen4 behind it"]:::model
         TTSM["Qwen3-TTS · M3 mlx-audio<br/>Graham/Tom + parody voice clones"]:::model
     end
 
@@ -314,8 +314,8 @@ flowchart LR
 
 Graham is asleep or commuting at 06:00, so an **in-pipeline rubric judge is the
 safety gate that replaces the human**. The judge — a LangChain `deepagents`
-`RubricMiddleware` grader on an **independent** local model (Qwen3.8-27B, `qwen3-coder-next`
-behind it, distinct from the writer's Qwen4 so it's a genuine second opinion) — owns the *harmless /
+`RubricMiddleware` grader on an **independent** local model (Qwen3.8-27B, distinct from the
+writer's Qwen4 so it's a genuine second opinion; the stock Qwen4 behind it) — owns the *harmless /
 on-brand / attributed* judgement at generation time. A **narration** step then turns the
 graded edition into sound — per-article readings (Graham & Tom alternating, parody items
 in their own voice clones), the rubric-gated dad↔son podcast and a sub-180s TL;DR, all
@@ -365,7 +365,7 @@ sequenceDiagram
 |------|-------|------|
 | Generate | Conductor `craicgpt_daily_0500` @ 05:00 UTC → `craicgpt_generate_daily` worker on `.75` | deep-agent research → harness writes + images → compile v3 — **English once**; then `translate_paper` → de/es/it/ja/fr (prose only, images shared, not re-judged) |
 | Models | LiteLLM proxy → DGX Spark / M3 Ultra | Qwen4-35B-A3B (abliterated 8-bit MLX on the M3: research + writing + translations + banter; stock NVFP4 on the DGX: the writer's fallback), Qwen-Image 2.1 + Turbo (images), Qwen3.8-27B (independent rubric judge; `qwen3-coder-next` its fallback), Qwen3-TTS (voice clones, direct call) |
-| Judge | **in-pipeline, on `.75`** (last build step) | a `deepagents` `RubricMiddleware` grades the finished edition (harmless / on-brand / attributed) on an **independent** local model (Qwen3.8-27B, `qwen3-coder-next` behind it — distinct from the writer) and writes `verdict-rubric.json`. **No separate review VMs** — this replaces the retired openclaw + hermes consensus |
+| Judge | **in-pipeline, on `.75`** (last build step) | a `deepagents` `RubricMiddleware` grades the finished edition (harmless / on-brand / attributed) on an **independent** local model (Qwen3.8-27B, distinct from the writer; the stock Qwen4 behind it) and writes `verdict-rubric.json`. **No separate review VMs** — this replaces the retired openclaw + hermes consensus |
 | Narrate | **after the judge, on `.75` / M3** | per-article readings (Graham⇄Tom; parody items in their own voice clones) + the rubric-gated dad↔son podcast + a <180s TL;DR, all bookended by the **80s call-sign jingle** — additive audio written onto the draft (`generate/narration.py`). **Loops every language** (clones reused cross-lingually; a translated edition opens with a spoken "machine-translated by `<model>`" note) |
 | Signal | `s3://…/preview/YYYY/MM/DD/` | `status.json {complete}` + `verdict-rubric.json` |
 | Notify | engine notifier on `.75` → the fleet's **`ops_event`** lane (fleet #206; one ops bot, 08:00 digest) | ✅ published → digest (`info`), ⚠️ degraded/flagged desks → digest (`warn`), ✋ HELD → **page** (`decision_needed`, 60-min passive window) — once per edition version; `generated` is no longer sent |
@@ -503,7 +503,7 @@ write/brain model, image model, S3 bucket, and preview prefix are all overridabl
 - **LangChain `deepagents` + LangGraph** (OSS) — planning, subagents, virtual FS,
   and the **`RubricMiddleware`** edition judge.
 - **Qwen4-35B-A3B** (abliterated for research + writing + banter; stock as the writer's fallback) + **Qwen-Image 2.1 + Turbo** (images) + **Qwen3.8-27B**
-  (the *independent* rubric judge, `qwen3-coder-next` behind it) via **LiteLLM** on a DGX Spark + M3 Ultra homelab fleet;
+  (the *independent* rubric judge, the stock Qwen4 behind it) via **LiteLLM** on a DGX Spark + M3 Ultra homelab fleet;
   the daily **voice clones** run on **Qwen3-TTS** (M3 mlx-audio, a direct call).
 - **Web search** — **Serper.dev** (Google SERP) powers the agent's `web_search` tool
   (2,500/mo free tier). Replaced **Brave Search** in 2026-06: Brave withdrew its free API
@@ -514,8 +514,8 @@ write/brain model, image model, S3 bucket, and preview prefix are all overridabl
   S3 state. (Replaced the original systemd timers.)
 - **In-pipeline rubric judge + human override** — a `deepagents` `RubricMiddleware`
   grades each finished edition (harmless / on-brand / attributed) on an **independent**
-  local model (Qwen3.8-27B dense on the M3 since 2026-12-09, Qwen3-Coder-Next 80B-A3B behind it;
-  both distinct from the writer's Qwen4 so it's a genuine second opinion) and writes `verdict-rubric.json`; the
+  local model (Qwen3.8-27B dense on the M3 since 2026-12-09, distinct from the writer's Qwen4
+  so it's a genuine second opinion; the stock Qwen4 validates when it is down) and writes `verdict-rubric.json`; the
   host gate publishes on the rubric `APPROVE`. **Replaces the retired two-agent (openclaw +
   hermes) consensus.** The *same* middleware also gates the podcast banter. Graham can
   override or remediate a HOLD via an S3 `directive.json` (CLI on `.75`).

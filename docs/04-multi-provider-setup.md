@@ -39,8 +39,8 @@ different model? Change the string. That's the whole multi-provider story.
 | Box | Role | Example routes |
 |-----|------|----------------|
 | **DGX Spark** | The writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
-| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated Qwen4) + images + **independent rubric judge** (+ its fallback) + **TTS voice clones** | `m3/mlxserve/qwen4-35b-a3b-unc-8bit`, `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/mlx/qwen3.8-27b-8bit`, `m3/mlx/qwen3-coder-next-4bit`, `Qwen3-TTS` (mlx-audio) |
-| **Fallback** | Local (the proxy has **no** frontier route): the writer's crosses to the DGX, the judges' stays on the M3 | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer), `m3/mlx/qwen3-coder-next-4bit` (judges) |
+| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated Qwen4) + images + **independent rubric judge** + **TTS voice clones** | `m3/mlxserve/qwen4-35b-a3b-unc-8bit`, `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/mlx/qwen3.8-27b-8bit`, `Qwen3-TTS` (mlx-audio) |
+| **Fallback** | Local (the proxy has **no** frontier route): the writer's and the judges' both cross to the stock Qwen4 on the DGX, the original model | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer and judges) |
 
 Route names come from the fleet catalog (`grazlab-llm-fleet` repo, `catalog/models.yaml`).
 Promoting a new model there makes it reachable here by name — no code change. The proxy
@@ -113,8 +113,8 @@ Sampling is the second per-model quirk, and it lives in the same file. Qwen4's m
 gives two sampling sets and no temperature-0 mode, so `get_litellm_llm` sends a Qwen4 route
 the card's set whatever the call site asked for (`sampling_for`: temperature 1.0 / top_p 0.95
 when thinking; 0.7 / 0.8 / presence_penalty 1.5 when not). Every other model keeps the
-temperature its call site passed: the judges' 0 (the 27B and its coder-next fallback). The writer
-and its fallback are both Qwen4, so the configured 0.8 reaches no default route today.
+temperature its call site passed: the judge's 0 (the 27B). The writer, its fallback and the
+judges' fallback are all Qwen4, so the configured 0.8 reaches no default route today.
 
 This is the v3 analogue of v2's `convert_system_message_to_human=True` Gemini quirk — a
 single place to encode "what this particular model needs", without leaking it into the
@@ -166,7 +166,7 @@ IMAGE_THUMBNAIL_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_FALLBACK_MODEL=m3/comfy/qwen-image-2.1
 FALLBACK_TEXT_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low   # the writer's cross-box fallback
 JUDGE_MODEL=m3/mlx/qwen3.8-27b-8bit                  # both judges
-JUDGE_FALLBACK_MODEL=m3/mlx/qwen3-coder-next-4bit    # both judges' one fallback; never a Qwen4 route
+JUDGE_FALLBACK_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low  # both judges' one fallback: the original (stock) model
 
 SERPER_API_KEY=...                  # web_search via Serper.dev (doc 05)
 
