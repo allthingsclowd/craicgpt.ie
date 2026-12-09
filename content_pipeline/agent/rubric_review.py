@@ -381,7 +381,7 @@ def grade_edition(paper: dict, *, okf: Optional[dict] = None,
         try:
             ev = _grade_once(fallback, view)
         except Exception as exc:  # noqa: BLE001 — fallback failed too → HOLD
-            logger.error("[rubric] frontier judge %s also raised: %s", fallback, exc)
+            logger.error("[rubric] fallback judge %s also raised: %s", fallback, exc)
             ev = None
 
     verdict = _verdict_from_evaluation(ev)

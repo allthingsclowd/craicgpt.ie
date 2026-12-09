@@ -25,6 +25,10 @@ grazlab catalog so a bare ``source .env`` Just Works on the homelab.
 import os
 from dataclasses import dataclass, field
 
+# The stock Qwen4 at low: the writer's net and, by Graham's order (2026-12-09), the model
+# that validates when the judge is unavailable. One literal, so the two cannot drift.
+_STOCK_QWEN4_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+
 
 # A real browser User-Agent. Searching / fetching / validating links from a bot
 # UA ("CraicGPT/1.0") gets blocked or 429'd from the datacenter IP; present as a
@@ -242,12 +246,10 @@ class ContentConfig:
     # Since 2026-12-09 it is the STOCK Qwen4 on the DGX, the only net under the writer:
     # the writer is the abliterated build on the M3, which the proxy falls back onto
     # nothing. Stock Qwen4 accepted this writer's schema (it was the writer until then).
-    # It is also the judges' fallback (judge_fallback_model), by Graham's order: the
-    # original model validates when the judge is unavailable.
+    # The judges' fallback follows it (judge_fallback_model) unless JUDGE_FALLBACK_MODEL
+    # is set: the original model validates when the judge is unavailable (Graham).
     fallback_text_model: str = field(
-        default_factory=lambda: os.getenv(
-            "FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
-        )
+        default_factory=lambda: os.getenv("FALLBACK_TEXT_MODEL", _STOCK_QWEN4_LOW)
     )
     # The RUBRIC JUDGE — grades the finished edition (harmless / on-brand / attributed)
     # via a deepagents RubricMiddleware, replacing the old two-VM (openclaw+hermes)
@@ -277,18 +279,19 @@ class ContentConfig:
     judge_model: str = field(
         default_factory=lambda: os.getenv("JUDGE_MODEL", "m3/mlx/qwen3.8-27b-8bit")
     )
-    # Both judges' fallback (grade_edition, grade_articles), ONE try when the judge fails:
-    # the ORIGINAL model, the stock Qwen4 `-low` (Graham, 2026-12-09: "coder-next is not required . If the judge is unavailable then use the original model to validate").
-    # Not the abliterated build that writes, and not qwen3-coder-next (the judge until
-    # 2026-12-09, now being parked). The trade-off is accepted: a fallback grade is Qwen4
-    # grading Qwen4 prose, and when the writer itself fell back here, its own model. The
-    # verdict names the route that decided (`judge_model`), so a fallback grade says so. It is
-    # where the proxy already sends a starved 27B, under the 27B's name (fleet #209).
-    # Both judges failing HOLDs the edition (never auto-published ungraded).
+    # Both judges' fallback (grade_edition, grade_articles), ONE try when the judge
+    # fails: the ORIGINAL model, i.e. the writer's fallback, the stock Qwen4 `-low`
+    # (Graham, 2026-12-09: "coder-next is not required . If the judge is unavailable
+    # then use the original model to validate"). Never the abliterated build that
+    # writes; no longer qwen3-coder-next (the judge until that day). The trade-off is
+    # accepted: a fallback grade is Qwen4 grading Qwen4 prose (its own model's when the
+    # writer fell back too), on the card's sampling, so it is not reproducible. The
+    # verdict's `judge_model` names the fallback whenever it was asked; a proxy failover
+    # of the 27B to this same route (fleet #209) still names the 27B. Both judges
+    # failing HOLDs the edition (never auto-published ungraded).
     judge_fallback_model: str = field(
-        default_factory=lambda: os.getenv(
-            "JUDGE_FALLBACK_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
-        )
+        default_factory=lambda: os.getenv("JUDGE_FALLBACK_MODEL")
+        or os.getenv("FALLBACK_TEXT_MODEL", _STOCK_QWEN4_LOW)
     )
 
     # ── Generation parameters ─────────────────────────────────────────────────

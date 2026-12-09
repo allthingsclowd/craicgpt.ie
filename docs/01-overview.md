@@ -207,7 +207,7 @@ python -m content_pipeline.agent.cli validate --date 2026-06-05 --check-links
 | `IMAGE_FALLBACK_MODEL` | Per-image fallback (shares 2.1's encoder + VAE; no reload) | `m3/comfy/qwen-image-2.1-turbo` |
 | `IMAGE_THUMBNAIL_MODEL` / `IMAGE_THUMBNAIL_FALLBACK_MODEL` | The 10 AI shorts: Turbo first, 2.1 behind | `m3/comfy/qwen-image-2.1-turbo` / `m3/comfy/qwen-image-2.1` |
 | `JUDGE_MODEL` | Both judges' route (independent of the writer) | `m3/mlx/qwen3.8-27b-8bit` |
-| `JUDGE_FALLBACK_MODEL` | Both judges' one fallback: the original model (stock Qwen4, never the abliterated build); both failing HOLDs the edition | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` |
+| `JUDGE_FALLBACK_MODEL` | Both judges' one fallback: the original model (stock Qwen4, never the abliterated build); both failing HOLDs the edition | follows `FALLBACK_TEXT_MODEL` (`dgx/vllm/qwen4-35b-a3b-nvfp4-low`) |
 | `FALLBACK_TEXT_MODEL` | The writer's local cross-box fallback (only on primary failure; the proxy has no frontier route) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` |
 
 > The canonical env table lives in [`AGENTS.md`](../AGENTS.md#environment-variables); this is

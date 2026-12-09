@@ -20,8 +20,9 @@ Split, per ``deciding-deterministic-vs-llm``:
 
 One BATCHED judge call (not N) returns the list of fabricated layout refs, so the
 call count stays bounded (the gemma-490-call runaway lesson). Local-first via the
-grazlab LiteLLM proxy with a cross-box local fallback; thinking is suppressed so the model
-returns clean JSON.
+grazlab LiteLLM proxy with a cross-box local fallback. The 27B answers with thinking off
+(its template); the fallback, the stock Qwen4, thinks at `low` and its reasoning arrives
+apart from the content (on the live 2026-12-09 edition: ok, 18 articles, 22 s).
 """
 
 from __future__ import annotations
