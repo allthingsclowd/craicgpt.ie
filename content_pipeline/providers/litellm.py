@@ -81,7 +81,7 @@ _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kx
 # bare and `-long` only: thinking_policy asks it for `low`, the level the stock `-low` route
 # ran this pipeline at. Measured 2026-12-09 through the proxy: asked for `low` it reasoned in
 # 38 characters (right answer), and this repo's writer ran a fun story in 3.2 s and a German
-# translation in 3.7 s, no fallback, no Chinese.
+# translation in 3.7 s, no fallback, no Chinese (one call each).
 _UNPINNED_THINKING_ROUTES = ("m3/mlxserve/qwen4-35b-a3b-unc-8bit",)
 # TRANSITIONAL: Flash-Next's retired name. The fleet still answers it (from Qwen4, at
 # low), so it takes Qwen4's thinking headroom AND Qwen4's sampling (is_qwen4_route).
@@ -101,8 +101,9 @@ _DEFAULT_THINKING_MODELS = ",".join(
      for base in _QWEN4_ROUTES
      for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
      for envelope in ("", _LONG_SUFFIX)]
-    + [f"{base}{envelope}" for base in _UNPINNED_THINKING_ROUTES for envelope in ("", _LONG_SUFFIX)]
-    + [f"{base}{envelope}" for base in _RETIRED_THINKING_ROUTES for envelope in ("", _LONG_SUFFIX)]
+    + [f"{base}{envelope}"
+       for base in (*_UNPINNED_THINKING_ROUTES, *_RETIRED_THINKING_ROUTES)
+       for envelope in ("", _LONG_SUFFIX)]
 )
 
 # The level sent to a thinking route whose name pins none: what Flash-Next ran at.

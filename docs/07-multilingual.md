@@ -179,8 +179,14 @@ craicgpt. Task-defs/workflows are (re)registered with
 
 A multilingual run is *long* — English plus five translations plus narration is many minutes of
 back-to-back model calls, so a single blip used to be expensive. `writer._default_generate` now
-wraps generation in `run_with_fallback(local=write_model` (DGX)`, fallback=FALLBACK_TEXT_MODEL`
-(M3)`)`: a transient DGX connection drop **crosses to the M3** instead of crashing the run, and
+wraps generation in `run_with_fallback(local=write_model` (M3)`, fallback=FALLBACK_TEXT_MODEL`
+(DGX)`)` — the other way round until 2026-12-09, when the writer became the abliterated Qwen4 on
+the M3: a transient M3 failure **crosses to the DGX** instead of crashing the run, and
 the published `_text_model` still records which box actually answered (honest attribution).
 Because `translate.py`, the editor's brief, the About page and the podcast banter all route
 through `_default_generate`, they inherit the resilience for free — no extra wiring per caller.
+
+Two things about the abliterated writer make that net load-bearing: the proxy gives its route
+**no fallback**, by design, so `FALLBACK_TEXT_MODEL` is its only net; and the route is
+**keyless**, so any LAN machine can unload it (fleet #291) — the writer then crosses to the DGX
+and `fell back` is logged.

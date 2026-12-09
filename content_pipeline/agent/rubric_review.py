@@ -8,10 +8,11 @@ LLM judge that grades the finished edition against an explicit rubric, run via
 ``content_cfg.judge_model``.
 
 THE JUDGE IS INDEPENDENT: ``content_cfg.judge_model`` defaults to
-``m3/mlx/qwen3-coder-next-4bit`` — a *different* model family from the writer
-(Qwen4 on the DGX), so it is a genuine second opinion, not the author marking its
+``m3/mlx/qwen3.8-27b-8bit`` (Qwen3.8-27B dense, since 2026-12-09) — a *different* model
+from the writer (Qwen4), so it is a genuine second opinion, not the author marking its
 own homework. It runs locally, drives the ``RubricMiddleware`` reviewer-agent loop to
-a clean stop, and falls back ONCE to the cross-box route on a grader error.
+a clean stop, and falls back ONCE to ``content_cfg.judge_fallback_model`` (never a Qwen4
+route) on a grader error.
 
 OKF GROUNDING (June 2026)
 -------------------------
@@ -327,7 +328,7 @@ def _grade_once(model_name: str, view: str, *, rubric: str = EDITION_RUBRIC,
     captured: list[dict] = []
     # A non-thinking route gets no extra kwargs (its template default, as before); a
     # thinking route (the Qwen4 routes) gets the level its name pins, with room for it.
-    # temperature=0 holds for the judge's own model (qwen3-coder-next); a Qwen4 route
+    # temperature=0 holds for the judge's own models (the 27B, coder-next); a Qwen4 route
     # gets the model card's sampling from the factory instead (it has no 0 mode).
     llm = get_litellm_llm(model_name, temperature=0, **agentic_thinking_kwargs(model_name))
     middleware = RubricMiddleware(
@@ -354,11 +355,11 @@ def grade_edition(paper: dict, *, okf: Optional[dict] = None,
     "explanation": <str>, "judge_model": <route that decided>}``.
 
     Runs on ``content_cfg.judge_model`` (an M3 model that is NOT the writer). If that
-    grader errors or is unreachable, it falls back ONCE to the frontier model — and
+    grader errors or is unreachable, it falls back ONCE to ``judge_fallback_model`` — and
     if that also fails, HOLDs (we never auto-publish an edition no judge could read).
     """
     judge = judge_model or content_cfg.judge_model
-    fallback = fallback_model or content_cfg.fallback_text_model
+    fallback = fallback_model or content_cfg.judge_fallback_model
     # An explicitly-passed bundle overrides whatever rode on the paper (used by
     # tests); otherwise grading_view reads paper["edition"]["okf"] directly.
     if okf is not None:

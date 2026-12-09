@@ -99,7 +99,8 @@ local route, and only if it raises **or fails a validation check** does it retry
 fallback route — recording *which* model actually produced the output.
 
 > Note the fallback is the **other box**, not a frontier provider: the grazlab proxy serves
-> local routes only. Same weights, different engine (vLLM/NVFP4 on the DGX → MLX on the M3),
+> local routes only. Same base model, different build and engine (the abliterated MLX build on
+> the M3 → stock Qwen4, vLLM/NVFP4, on the DGX),
 > which is what makes it a real safety net rather than a second chance at the same failure.
 
 ```python
@@ -108,8 +109,8 @@ from content_pipeline.providers.litellm import run_with_fallback
 
 result = run_with_fallback(
     lambda model: (prompt | get_litellm_llm(model) | StrOutputParser() | RunnableLambda(loads_lenient)).invoke(inputs),
-    local_model="dgx/vllm/qwen4-35b-a3b-nvfp4-low",
-    fallback_model="m3/mlx/qwen3.8-27b-8bit",
+    local_model="m3/mlxserve/qwen4-35b-a3b-unc-8bit",       # WRITE_MODEL: the abliterated Qwen4, M3
+    fallback_model="dgx/vllm/qwen4-35b-a3b-nvfp4-low",      # FALLBACK_TEXT_MODEL: stock Qwen4, DGX
     validate=lambda out: bool(out and out.get("headliner")),   # empty/garbage → fall back
 )
 
