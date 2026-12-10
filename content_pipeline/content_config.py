@@ -10,7 +10,7 @@ TUTORIAL: One integration point, many models
 Everything routes through the grazlab **LiteLLM proxy**, which speaks the
 OpenAI wire format for both chat *and* image generation. So the whole fleet —
 the abliterated Qwen4 researching and writing on the M3, stock Qwen4 on the DGX Spark
-catching the writer, Qwen3.8-27B as the independent judge with Qwen3-Coder-Next behind it,
+catching the writer, Qwen3.8-27B as the independent judge with the stock Qwen4 behind it,
 Qwen-Image 2.1 (+ its Turbo) for images — is reachable by changing a single ``model``
 string. We never hard-code an engine URL; we name a route and let LiteLLM place it
 on the right box.
@@ -24,6 +24,10 @@ grazlab catalog so a bare ``source .env`` Just Works on the homelab.
 
 import os
 from dataclasses import dataclass, field
+
+# The stock Qwen4 at low: the writer's net and, by Graham's order (2026-12-09), the model
+# that validates when the judge is unavailable. One literal, so the two cannot drift.
+_STOCK_QWEN4_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
 
 
 # A real browser User-Agent. Searching / fetching / validating links from a bot
@@ -242,12 +246,10 @@ class ContentConfig:
     # Since 2026-12-09 it is the STOCK Qwen4 on the DGX, the only net under the writer:
     # the writer is the abliterated build on the M3, which the proxy falls back onto
     # nothing. Stock Qwen4 accepted this writer's schema (it was the writer until then).
-    # The judges do NOT share it (judge_fallback_model): a writer that fell back here would
-    # otherwise be graded by its own model.
+    # The judges' fallback follows it (judge_fallback_model) unless JUDGE_FALLBACK_MODEL
+    # is set: the original model validates when the judge is unavailable (Graham).
     fallback_text_model: str = field(
-        default_factory=lambda: os.getenv(
-            "FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
-        )
+        default_factory=lambda: os.getenv("FALLBACK_TEXT_MODEL", _STOCK_QWEN4_LOW)
     )
     # The RUBRIC JUDGE — grades the finished edition (harmless / on-brand / attributed)
     # via a deepagents RubricMiddleware, replacing the old two-VM (openclaw+hermes)
@@ -277,16 +279,19 @@ class ContentConfig:
     judge_model: str = field(
         default_factory=lambda: os.getenv("JUDGE_MODEL", "m3/mlx/qwen3.8-27b-8bit")
     )
-    # Both judges' fallback (grade_edition, grade_articles), ONE try when the judge fails.
-    # Never a Qwen4 route: the writer is Qwen4 (abliterated) and ITS fallback is Qwen4
-    # (stock), so a Qwen4 judge could grade its own text. qwen3-coder-next was the judge
-    # until 2026-12-09, a different family, still resident on the M3. Both judges failing
-    # HOLDs the edition (never auto-published ungraded). The proxy may still fail a starved
-    # judge over to the DGX's Qwen4 under the judge's own name (fleet #240).
+    # Both judges' fallback (grade_edition, grade_articles), ONE try when the judge
+    # fails: the ORIGINAL model, i.e. the writer's fallback, the stock Qwen4 `-low`
+    # (Graham, 2026-12-09: "coder-next is not required . If the judge is unavailable
+    # then use the original model to validate"). Never the abliterated build that
+    # writes; no longer qwen3-coder-next (the judge until that day). The trade-off is
+    # accepted: a fallback grade is Qwen4 grading Qwen4 prose (its own model's when the
+    # writer fell back too), on the card's sampling, so it is not reproducible. The
+    # verdict's `judge_model` names the fallback whenever it was asked; a proxy failover
+    # of the 27B to this same route (fleet #209) still names the 27B. Both judges
+    # failing HOLDs the edition (never auto-published ungraded).
     judge_fallback_model: str = field(
-        default_factory=lambda: os.getenv(
-            "JUDGE_FALLBACK_MODEL", "m3/mlx/qwen3-coder-next-4bit"
-        )
+        default_factory=lambda: os.getenv("JUDGE_FALLBACK_MODEL")
+        or os.getenv("FALLBACK_TEXT_MODEL", _STOCK_QWEN4_LOW)
     )
 
     # ── Generation parameters ─────────────────────────────────────────────────
