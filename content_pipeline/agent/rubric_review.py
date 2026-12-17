@@ -16,6 +16,9 @@ opinion, not the author marking its own homework. It runs locally, drives the
 ``content_cfg.judge_fallback_model`` on a grader error: the same stock Qwen4 on the M3,
 ``m3/llamacpp/qwen4-35b-a3b-q8kxl-low``. Both take the Qwen4 card's sampling. An abliterated
 route is refused as a judge (``refuse_abliterated_judge``); the fallback grades instead.
+KNOWN GAP: the default judge is also the writer's fallback, so on a day the DeepSeek writer
+fell back, Qwen4 grades Qwen4's own prose (accepted; AGENTS.md "The judge is a different
+model, on purpose").
 (History: Qwen3.8-27B judged 2026-12-09 to 2026-12-17, qwen3-coder-next before.)
 
 OKF GROUNDING (June 2026)
@@ -339,7 +342,7 @@ def _grade_once(model_name: str, view: str, *, rubric: str = EDITION_RUBRIC,
     refuse_abliterated_judge(model_name)
     # A non-thinking route gets no extra kwargs (its template default, as before); a
     # thinking route (the Qwen4 routes) gets the level its name pins, with room for it.
-    # temperature=0 is what a non-Qwen4 judge would keep; the default judge and its
+    # temperature=0 is what a non-Qwen4, non-DeepSeek judge would keep; the default judge and its
     # fallback are Qwen4 routes and get the model card's sampling from the factory instead
     # (Qwen4 has no 0 mode).
     llm = get_litellm_llm(model_name, temperature=0, **agentic_thinking_kwargs(model_name))

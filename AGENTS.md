@@ -492,7 +492,7 @@ Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b
 
 | Mode | When | Sent |
 |---|---|---|
-| Thinking | any pinned name, the bare name with thinking left on, the shimmed Flash-Next name | `temperature: 1.0`, `top_p: 0.95` |
+| Thinking | any pinned name, the bare name with thinking left on | `temperature: 1.0`, `top_p: 0.95` |
 | Non-thinking | the bare name with `enable_thinking: false`; any name with a top-level `reasoning_effort: "none"` (it overrides the name's level; nothing here sends it) | `temperature: 0.7`, `top_p: 0.8`, `presence_penalty: 1.5` |
 
 - **There is no temperature-0 mode.** A judge, gate or JSON step that passes `temperature=0`
@@ -585,7 +585,7 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 | `CRAICGPT_LANGUAGES` (multi-lingual: the daily set) | No | `en,de,es,it,ja,fr` |
 | `CRAICGPT_SOURCE_LANGUAGE` (always generated natively; the rest are translations) | No | `en` |
 | `FALLBACK_TEXT_MODEL` (local cross-box; the writer's fallback) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (stock Qwen4, 2026-12-09; MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error). Since 2026-12-17 the same route as the judge |
-| `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 and DeepSeek name: `dgx/vllm/qwen4-35b-a3b-nvfp4`, `m3/llamacpp/qwen4-35b-a3b-q8kxl` and `m3/mlxserve/deepseek-v4.1-flash-1214-unc`, each bare, `-high` and `-low`, each with its `-long` twin. The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both (DeepSeek keeps its 32,768 `max_tokens` floor either way) |
+| `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 and DeepSeek name: `dgx/vllm/qwen4-35b-a3b-nvfp4`, `m3/llamacpp/qwen4-35b-a3b-q8kxl`, each bare, `-high` and `-low`, each with its `-long` twin; `m3/mlxserve/deepseek-v4.1-flash-1214-unc` bare and `-long` (it pins no level, so it is asked for `low`). The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both (DeepSeek keeps its 32,768 `max_tokens` floor either way) |
 | `SERPER_API_KEY` | Yes (web_search) | — |
 | `MIN_AI_SOURCES` (hard floor) / `MIN_FUN_SOURCES` (target only since 2026-06-11) | No | `11` / `4` |
 | `AI_FEED_HOURS` | No | `48` |

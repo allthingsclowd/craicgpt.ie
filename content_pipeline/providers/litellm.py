@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -79,9 +80,8 @@ _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kx
 # 2026-12-17 (Graham): the WRITER and the research brain are the abliterated DeepSeek V4.1
 # Flash 1214 on the M3's mlx-serve; the judges are the stock Qwen4 above. Its bare name pins
 # no level (mlx-serve thinks at its default, high, when asked nothing), so thinking_policy
-# asks it for `low`, the level this pipeline's writer has always run at. The fleet may add
-# `-high` / `-low` twins as it does for Qwen4; they are listed too, so an env line naming one
-# keeps the reasoning headroom and the timeout.
+# asks it for `low`, the level this pipeline's writer has always run at. Only the bare name
+# and its `-long` twin exist on the proxy; if the fleet adds pinned twins, add them here.
 # Smoke test 2026-12-17, direct to :8094 at low: a json_schema article in 6.5 s (153
 # reasoning tokens) and two structured web_search tool calls in 2.5 s.
 # The abliterated Qwen4 (m3/mlxserve/qwen4-35b-a3b-unc-8bit) left this list: its route was
@@ -93,10 +93,11 @@ _PINNED_EFFORTS = ("high", "low")
 # The suffix of a route's twin on the proxy's 1800 s, no-retry envelope.
 _LONG_SUFFIX = "-long"
 _DEFAULT_THINKING_MODELS = ",".join(
-    f"{base}{level}{envelope}"
-    for base in (*_QWEN4_ROUTES, *_DEEPSEEK_ROUTES)
-    for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
-    for envelope in ("", _LONG_SUFFIX)
+    [f"{base}{level}{envelope}"
+     for base in _QWEN4_ROUTES
+     for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
+     for envelope in ("", _LONG_SUFFIX)]
+    + [f"{base}{envelope}" for base in _DEEPSEEK_ROUTES for envelope in ("", _LONG_SUFFIX)]
 )
 
 # The level sent to a thinking route whose name pins none: what Flash-Next ran at.
@@ -120,7 +121,8 @@ THINKING_MIN_TIMEOUT_S = 360.0
 # morning, and run_with_fallback crosses to the other box on the first failure anyway.
 LONG_MIN_TIMEOUT_S = 1800.0
 
-# DeepSeek's card asks for max_tokens >= 256K (the whole window) or none; a small cap returns
+# DeepSeek's card asks for max_tokens >= 256K (the whole window) or none (fleet research #319,
+# grazlab-llm-fleet docs/research/dsv41-reasoning-effort.md § 1 and § 5); a small cap returns
 # reasoning with no answer. 32,768 is the floor the fleet's research sets for a caller that
 # must cap (Unsloth's benchmark setting). Every DeepSeek call is floored here.
 DEEPSEEK_MIN_MAX_TOKENS = 32768
@@ -218,9 +220,19 @@ def is_deepseek_route(model: str) -> bool:
     return "deepseek" in model
 
 
+_ABLITERATED_RE = re.compile(r"-unc(?:-|$)|abliterated")
+
+
 def is_abliterated_route(model: str) -> bool:
-    """True for a build with its refusals removed: the fleet names them ``…-unc…``."""
-    return "-unc" in model or "abliterat" in model
+    """True for a build with its refusals removed: the fleet's route names carry ``-unc`` as
+    a name segment (``…-unc-8bit``, ``…-unc``, ``…-unc-long``); engine model ids say
+    ``abliterated``. ``-uncased`` is not a match."""
+    return bool(_ABLITERATED_RE.search(model))
+
+
+def is_long_route(model: str) -> bool:
+    """True for a route on the proxy's 1800 s, no-retry envelope (``…-long``)."""
+    return model.endswith(_LONG_SUFFIX)
 
 
 def refuse_abliterated_judge(model: str) -> None:
@@ -265,7 +277,7 @@ def sampling_for(model: str, *, thinking: bool, temperature: float) -> dict[str,
 def request_timeout_for(model: str) -> float:
     """Per-call client timeout: the configured one, floored for a thinking route and
     raised to the proxy's envelope for a ``-long`` route."""
-    if model.endswith(_LONG_SUFFIX):
+    if is_long_route(model):
         return max(content_cfg.request_timeout, LONG_MIN_TIMEOUT_S)
     if model in thinking_models():
         return max(content_cfg.request_timeout, THINKING_MIN_TIMEOUT_S)
@@ -417,6 +429,6 @@ def get_litellm_llm(
         # Floored for a thinking route — see THINKING_MIN_TIMEOUT_S; a `-long` route waits
         # as long as the proxy and is not retried (LONG_MIN_TIMEOUT_S).
         timeout=request_timeout_for(model),
-        max_retries=0 if model.endswith(_LONG_SUFFIX) else 2,
+        max_retries=0 if is_long_route(model) else 2,
         **kwargs,
     )

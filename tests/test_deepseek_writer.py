@@ -86,7 +86,7 @@ def test_no_default_names_a_retired_route():
 
 
 # ── DeepSeek's request contract ───────────────────────────────────────────────
-@pytest.mark.parametrize("name", [DS, DS_LONG, DS + "-high", DS + "-low-long"])
+@pytest.mark.parametrize("name", [DS, DS_LONG])
 def test_every_deepseek_name_is_a_thinking_route_asked_in_words(name):
     body, _ = thinking_policy(name, 100)
     assert body["chat_template_kwargs"] == {"enable_thinking": True}
@@ -97,7 +97,6 @@ def test_every_deepseek_name_is_a_thinking_route_asked_in_words(name):
 def test_deepseek_bare_names_think_low_the_level_the_writer_ran_at():
     assert thinking_policy(DS, 100)[0]["reasoning_effort"] == "low"
     assert thinking_policy(DS_LONG, 100)[0]["reasoning_effort"] == "low"
-    assert thinking_policy(DS + "-high", 100)[0]["reasoning_effort"] == "high"
 
 
 def test_deepseek_max_tokens_is_never_below_the_floor():
@@ -177,6 +176,8 @@ def test_an_abliterated_route_is_refused_as_a_judge(route):
     with pytest.raises(ValueError):
         refuse_abliterated_judge(route)
     refuse_abliterated_judge(STOCK_DGX_LOW)  # a stock route passes
+    assert not is_abliterated_route("m3/mlx/bert-base-uncased")  # -unc only as a segment
+    assert is_abliterated_route("deepseek-v4.1-flash-1214-abliterated-mlxserve-lossless")
 
 
 def test_the_rubric_judge_refuses_deepseek_and_the_fallback_grades(monkeypatch):
