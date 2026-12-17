@@ -193,7 +193,8 @@ def _schema_bound(gen: "Generate", schema: dict) -> "Generate":
     return gen
 
 
-def _default_generate_text(prompt: str, *, max_tokens: int = 8000) -> str:
+def _default_generate_text(prompt: str, *, max_tokens: int = 8000,
+                           model: Optional[str] = None) -> str:
     """Plain chat completion returning RAW TEXT — no JSON parsing, no re-sampling.
 
     The translator needs this: asking a model to hand-escape prose into JSON is what
@@ -202,6 +203,10 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000) -> str:
     protocol and owns its own retry at the marker-parse level. Cross-box fallback is
     kept — a DGX blip still crosses to the M3 — but the JSON re-sample loop in
     :func:`_default_generate` would be meaningless here and is deliberately absent.
+
+    ``model`` is the primary route (default ``write_model``; the translator passes
+    ``translate_model``, the writer's ``-long`` twin). The fallback is always
+    ``fallback_text_model``.
     """
     from content_pipeline.providers.litellm import (
         get_litellm_llm, run_with_fallback, thinking_policy)
@@ -221,7 +226,8 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000) -> str:
         return resp.content if isinstance(resp.content, str) else str(resp.content)
 
     result = run_with_fallback(
-        _try, local_model=content_cfg.write_model, fallback_model=content_cfg.fallback_text_model)
+        _try, local_model=model or content_cfg.write_model,
+        fallback_model=content_cfg.fallback_text_model)
     if result.fell_back:
         logger.warning("[writer] text call fell back to %s (primary failed: %s)",
                        result.model_used, result.error)

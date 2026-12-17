@@ -1,24 +1,22 @@
 """Per-route thinking policy (2026-11-03; Qwen4 route names 2026-12-05).
 
-Flash-Next (dgx/vllm/qwen3.8-flash-next-fp4) dropped digits from identifiers with
-thinking OFF ("CVE-2026-20002" → "CVE-20002", 3/3) and was right 3/3 at low-effort
-thinking. These pin that the policy turns thinking on ONLY for the thinking routes
-(now the Qwen4 primaries, plus Flash-Next's retired name while the fleet still answers
-it), that the level follows a pinned route NAME, and that every writer / translate /
-judge / brain call site routes through it.
+Flash-Next (2026-11-03) dropped digits from identifiers with thinking OFF
+("CVE-2026-20002" → "CVE-20002", 3/3) and was right 3/3 at low-effort thinking. These pin
+that the policy turns thinking on ONLY for the thinking routes (the Qwen4 primaries and the
+DeepSeek writer), that the level follows a pinned route NAME, and that every writer /
+translate / judge / brain call site routes through it.
 
-Since 2026-12-09 the writer is the ABLITERATED Qwen4 on the M3 (Graham: "Use abliterated
-models for craicgpt demo content generation"; "Craicgpt should be on the abliterated model"),
-whose name pins no level, and so is the research brain; the stock Qwen4 `-low` is the writer's
-one net; the judge is Qwen3.8-27B, and when it is unavailable the original model validates:
-the stock Qwen4 `-low` (Graham, 2026-12-09: "coder-next is not required . If the judge is
-unavailable then use the original model to validate").
+Since 2026-12-17 (Graham) the writer and the research brain are the abliterated DeepSeek
+V4.1 Flash 1214 on the M3, whose bare name pins no level; translations run on its `-long`
+twin; the stock DGX Qwen4 `-low` is the writer's net AND the judge; the M3's stock Qwen4
+`-low` is the judges' fallback. DeepSeek's own contract is in tests/test_deepseek_writer.py.
 """
 
 import pytest
 
 from content_pipeline.providers import litellm as litellm_mod
 from content_pipeline.providers.litellm import (
+    DEEPSEEK_MIN_MAX_TOKENS,
     THINKING_MIN_TIMEOUT_S,
     THINKING_REASONING_TOKENS,
     agentic_thinking_kwargs,
@@ -27,17 +25,15 @@ from content_pipeline.providers.litellm import (
 )
 
 # The default writer + brain route: the thinking route every call site is checked against.
-WRITER = "m3/mlxserve/qwen4-35b-a3b-unc-8bit"
-# The stock Qwen4 on the DGX: the writer's fallback.
+WRITER = "m3/mlxserve/deepseek-v4.1-flash-1214-unc"
+# The stock Qwen4 on the DGX: the writer's fallback and, since 2026-12-17, the judge.
 STOCK_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
-JUDGE = "m3/mlx/qwen3.8-27b-8bit"
-# When the judge is unavailable the ORIGINAL model validates: the stock Qwen4, never the
-# abliterated build.
-JUDGE_FALLBACK = STOCK_LOW
+JUDGE = STOCK_LOW
+# The judges' fallback: the same stock Qwen4 on the M3, never an abliterated build.
+JUDGE_FALLBACK = "m3/llamacpp/qwen4-35b-a3b-q8kxl-low"
 RETIRED_JUDGE = "m3/mlx/qwen3-coder-next-4bit"
-RETIRED_FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
 QWEN4_BASES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
-OTHER = JUDGE  # any non-Qwen4 route
+OTHER = RETIRED_JUDGE  # any non-thinking route
 ON = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "low"}
 ON_HIGH = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "high"}
 OFF = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -71,7 +67,7 @@ def _capture(monkeypatch, reply):
 def test_the_writer_route_thinks_low_with_room_for_the_reasoning():
     body, tokens = thinking_policy(WRITER, 6000)
     assert body == ON
-    assert tokens == 6000 + THINKING_REASONING_TOKENS
+    assert tokens == max(6000 + THINKING_REASONING_TOKENS, DEEPSEEK_MIN_MAX_TOKENS)
     assert thinking_policy(WRITER + "-long", 10)[0] == ON
 
 
@@ -91,45 +87,45 @@ def test_the_default_writer_and_brain_are_thinking_routes(monkeypatch):
     assert cfg.brain_model in thinking_models()
 
 
-def test_the_abliterated_writer_is_asked_to_think_low_and_takes_the_card_sampling():
-    # Its name pins no level and its thinking is OFF unless asked (fleet catalog), so
-    # it must be in the thinking set to get the level the stock `-low` route ran at.
-    from content_pipeline.providers.litellm import is_qwen4_route
+def test_the_deepseek_writer_is_asked_to_think_low():
+    # Its bare name pins no level (mlx-serve thinks at high when asked nothing), so it
+    # must be in the thinking set to get the level this pipeline's writer has run at.
+    from content_pipeline.providers.litellm import is_deepseek_route
 
-    assert thinking_policy(WRITER, 10) == (ON, 10 + THINKING_REASONING_TOKENS)
+    assert thinking_policy(WRITER, 10) == (ON, DEEPSEEK_MIN_MAX_TOKENS)
     assert thinking_policy(WRITER + "-long", 10)[0] == ON
     assert request_timeout_for(WRITER) >= THINKING_MIN_TIMEOUT_S
-    assert is_qwen4_route(WRITER)
+    assert is_deepseek_route(WRITER)
 
 
-def test_the_judge_is_the_27b_and_the_original_model_validates_when_it_is_down(monkeypatch):
-    # The judge is independent of the writer (not Qwen4). When it is unavailable the
-    # original model validates: the stock Qwen4 the writer falls back to, never the
-    # abliterated build, and never the retired coder-next.
+def test_the_judge_is_the_dgx_qwen4_and_the_m3_qwen4_validates_when_it_is_down(monkeypatch):
+    # Validation is the stock Qwen4 (Graham, 2026-12-17), never the abliterated writer,
+    # and never the retired coder-next.
     from content_pipeline.content_config import ContentConfig
-    from content_pipeline.providers.litellm import is_qwen4_route
+    from content_pipeline.providers.litellm import is_abliterated_route, is_qwen4_route
 
     for var in ("WRITE_MODEL", "BRAIN_MODEL", "JUDGE_MODEL", "FALLBACK_TEXT_MODEL",
                 "JUDGE_FALLBACK_MODEL"):
         monkeypatch.delenv(var, raising=False)
     cfg = ContentConfig()
-    assert cfg.judge_model == JUDGE
-    assert not is_qwen4_route(cfg.judge_model)
-    assert cfg.judge_fallback_model == JUDGE_FALLBACK == cfg.fallback_text_model
-    assert cfg.judge_fallback_model != cfg.write_model
+    assert cfg.judge_model == JUDGE == cfg.fallback_text_model
+    assert cfg.judge_fallback_model == JUDGE_FALLBACK
+    for route in (cfg.judge_model, cfg.judge_fallback_model):
+        assert is_qwen4_route(route) and not is_abliterated_route(route)
+        assert route != cfg.write_model
     assert RETIRED_JUDGE not in (cfg.judge_model, cfg.judge_fallback_model)
 
 
-def test_the_judges_fallback_follows_the_writers_fallback_unless_set_on_its_own(monkeypatch):
-    # "The original model" is one route, the stock Qwen4 the writer falls back to: moving
-    # FALLBACK_TEXT_MODEL moves the judges' fallback with it; JUDGE_FALLBACK_MODEL overrides.
+def test_the_judges_fallback_is_set_on_its_own(monkeypatch):
+    # FALLBACK_TEXT_MODEL is the judge itself now, so the judges' fallback no longer
+    # follows it; JUDGE_FALLBACK_MODEL sets it.
     from content_pipeline.content_config import ContentConfig
 
     monkeypatch.delenv("JUDGE_FALLBACK_MODEL", raising=False)
-    monkeypatch.setenv("FALLBACK_TEXT_MODEL", "m3/llamacpp/qwen4-35b-a3b-q8kxl-low")
-    assert ContentConfig().judge_fallback_model == "m3/llamacpp/qwen4-35b-a3b-q8kxl-low"
-    monkeypatch.setenv("JUDGE_FALLBACK_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low")
-    assert ContentConfig().judge_fallback_model == "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
+    monkeypatch.setenv("FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-high")
+    assert ContentConfig().judge_fallback_model == JUDGE_FALLBACK
+    monkeypatch.setenv("JUDGE_FALLBACK_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-high")
+    assert ContentConfig().judge_fallback_model == "dgx/vllm/qwen4-35b-a3b-nvfp4-high"
 
 
 def test_both_judges_fall_back_to_the_judges_fallback(monkeypatch):
@@ -198,15 +194,6 @@ def test_brain_on_the_high_route_is_one_env_line(monkeypatch):
     assert calls[0][1]["max_tokens"] > THINKING_REASONING_TOKENS
 
 
-def test_retired_flash_next_name_still_thinks_low_while_the_fleet_answers_it():
-    # TRANSITIONAL. /etc/craicgpt.env on .75 sets the route itself and every task pulls
-    # this branch before it runs, so the code lands before the env moves. The fleet
-    # answers the old name from Qwen4 at low; it keeps its headroom and timeout until then.
-    assert thinking_policy(RETIRED_FLASH, 10) == (ON, 10 + THINKING_REASONING_TOKENS)
-    assert thinking_policy(RETIRED_FLASH + "-long", 10)[0] == ON
-    assert request_timeout_for(RETIRED_FLASH) >= THINKING_MIN_TIMEOUT_S
-
-
 def test_other_routes_keep_thinking_off():
     body, tokens = thinking_policy(OTHER, 6000)
     assert body == OFF
@@ -215,7 +202,9 @@ def test_other_routes_keep_thinking_off():
 
 def test_env_override(monkeypatch):
     monkeypatch.setenv("LLM_THINKING_MODELS", "")
-    assert thinking_policy(WRITER, 100) == (OFF, 100)
+    # Thinking off; DeepSeek's max_tokens floor holds whatever the thinking set says.
+    assert thinking_policy(WRITER, 100) == (OFF, DEEPSEEK_MIN_MAX_TOKENS)
+    assert thinking_policy(STOCK_LOW, 100) == (OFF, 100)
     monkeypatch.setenv("LLM_THINKING_MODELS", f" {OTHER} ,")
     assert thinking_policy(OTHER, 100)[0] == ON
     assert thinking_policy(WRITER, 100)[0] == OFF
@@ -249,7 +238,7 @@ def test_writer_json_call_uses_the_policy_and_keeps_json_schema(monkeypatch):
     assert kw["extra_body"]["chat_template_kwargs"] == ON["chat_template_kwargs"]
     assert kw["extra_body"]["reasoning_effort"] == "low"
     assert kw["extra_body"]["response_format"]["type"] == "json_schema"
-    assert kw["max_tokens"] == 8000 + THINKING_REASONING_TOKENS
+    assert kw["max_tokens"] == max(8000 + THINKING_REASONING_TOKENS, DEEPSEEK_MIN_MAX_TOKENS)
 
 
 def test_writer_off_route_unchanged(monkeypatch):
@@ -266,13 +255,14 @@ def test_writer_off_route_unchanged(monkeypatch):
 def test_translate_text_call_uses_the_policy(monkeypatch):
     from content_pipeline.generate import translate, writer
 
-    monkeypatch.setattr(writer.content_cfg, "write_model", WRITER)
+    monkeypatch.setattr(writer.content_cfg, "translate_model", WRITER + "-long")
     calls = _capture(monkeypatch, "hallo")
     assert translate._default_translate("p") == "hallo"
     model, kw = calls[0]
-    assert model == WRITER
+    assert model == WRITER + "-long"
     assert kw["extra_body"] == ON
-    assert kw["max_tokens"] == translate._TRANSLATE_MAX_TOKENS + THINKING_REASONING_TOKENS
+    assert kw["max_tokens"] == max(translate._TRANSLATE_MAX_TOKENS + THINKING_REASONING_TOKENS,
+                                   DEEPSEEK_MIN_MAX_TOKENS)
 
 
 def test_article_judge_uses_the_policy(monkeypatch):
@@ -289,7 +279,7 @@ def test_article_judge_uses_the_policy(monkeypatch):
         return _LLM()
 
     monkeypatch.setattr(article_review, "get_litellm_llm", _factory)
-    article_review._grade_articles_once(WRITER, "view")
+    article_review._grade_articles_once(JUDGE, "view")
     article_review._grade_articles_once(OTHER, "view")
     assert calls[0][1]["extra_body"] == ON
     assert calls[1][1]["extra_body"] == OFF

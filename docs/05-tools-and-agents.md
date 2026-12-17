@@ -156,9 +156,9 @@ longer a fleet of reviewer VMs polling S3; it's a LangChain `deepagents`
 - A tiny reviewer deep agent is handed the compiled edition; its grader sub-agent scores the
   transcript against an explicit `EDITION_RUBRIC` (harmless / no-defamation / every fun item
   attributed / the AI desk is substantive). The grader runs on an **independent** local model
-  — Qwen3.8-27B (dense, on the M3 since 2026-12-09; not the writer's Qwen4, so a genuine
-  second opinion), with one fallback to the original model, the stock Qwen4 `-low` (Graham,
-  2026-12-09; never the abliterated build), if it errors; both failing HOLDs the edition. It writes `verdict-rubric.json`
+  — the stock Qwen4 `-low` on the DGX (since 2026-12-17; not the writer's DeepSeek, so a
+  genuine second opinion), with one fallback to the same stock Qwen4 on the M3 (never an
+  abliterated build), if it errors; both failing HOLDs the edition. It writes `verdict-rubric.json`
   (decision + per-criterion reasons + the version id in the body).
 - The deterministic **gate** (`cli gate`, `content_pipeline/agent/review.py`) publishes
   live only on the **rubric `APPROVE`** + host structural validation + a live link-check.

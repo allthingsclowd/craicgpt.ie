@@ -2,9 +2,10 @@
 
 The card (https://huggingface.co/Qwen/Qwen4-35B-A3B) gives two sets and no temperature-0
 mode: thinking = temperature 1.0 / top_p 0.95; non-thinking = temperature 0.7 / top_p 0.8 /
-presence_penalty 1.5. Every other model keeps exactly what its call site sent before: the
-judge (the 27B) keeps temperature 0, a call that names none the configured 0.8. When the judge
-is unavailable the original model validates, the stock Qwen4 `-low`, and it takes the card's
+presence_penalty 1.5. Every other model keeps exactly what its call site sent before (a
+non-Qwen4 judge would keep temperature 0, a call that names none the configured 0.8), except
+DeepSeek, which takes its own card's set (tests/test_deepseek_writer.py). Since 2026-12-17 the
+judge is the stock Qwen4 `-low` on the DGX and its fallback the M3's, and both take the card's
 thinking set whatever the judge's call site sent.
 """
 
@@ -26,11 +27,11 @@ NON_THINKING_SET = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
 PINNED_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
 BARE = "dgx/vllm/qwen4-35b-a3b-nvfp4"
 M3_BARE = "m3/llamacpp/qwen4-35b-a3b-q8kxl"
-SHIMMED_FLASH = "dgx/vllm/qwen3.8-flash-next-fp4"
-JUDGE = "m3/mlx/qwen3.8-27b-8bit"
-RETIRED_JUDGE = "m3/mlx/qwen3-coder-next-4bit"
+M3_LOW = "m3/llamacpp/qwen4-35b-a3b-q8kxl-low"
+# A non-Qwen4, non-DeepSeek route that keeps its call site's temperature (any will do).
+OTHER = "m3/mlx/qwen3-coder-next-4bit"
 M3_ALTERNATIVE = "m3/mlx/qwen3.6-35b-a3b-unsloth-8bit"
-NOT_QWEN4 = (JUDGE, RETIRED_JUDGE, M3_ALTERNATIVE, M3_ALTERNATIVE + "-long",
+NOT_QWEN4 = (OTHER, M3_ALTERNATIVE, M3_ALTERNATIVE + "-long",
              "m3/mlx/glm-4.7-flash-8bit", "gpuvm/ollama/qwen3-8b", "frontier/claude-opus-5-5")
 OFF_BODY = {"chat_template_kwargs": {"enable_thinking": False}}
 
@@ -63,10 +64,13 @@ def test_any_other_model_keeps_exactly_what_its_call_site_sent():
             assert sampling_for(name, thinking=thinking, temperature=0.8) == {"temperature": 0.8}
 
 
-def test_the_shimmed_flash_next_name_is_qwen4_while_the_fleet_answers_it_from_qwen4():
-    for name in (SHIMMED_FLASH, SHIMMED_FLASH + "-long"):
-        assert is_qwen4_route(name), name
-        assert sampling_for(name, thinking=True, temperature=0) == THINKING_SET, name
+def test_no_retired_name_is_treated_as_qwen4_any_more():
+    # Flash-Next's retired name was shimmed as Qwen4 until 2026-12-17; nothing names it now
+    # (its replacement is dgx/vllm/qwen4-35b-a3b-nvfp4-low).
+    retired = "dgx/vllm/qwen3.8-flash-next-fp4"
+    for name in (retired, retired + "-long"):
+        assert not is_qwen4_route(name), name
+        assert name not in litellm_mod.thinking_models(), name
 
 
 def test_the_sets_are_copies_a_caller_cannot_corrupt():
@@ -77,7 +81,7 @@ def test_the_sets_are_copies_a_caller_cannot_corrupt():
 # ── which set: does this call think? ─────────────────────────────────────────
 def test_a_pinned_name_thinks_even_when_the_body_says_off():
     # The proxy drops a caller's chat_template_kwargs on a pinned name: the name decides.
-    for name in (PINNED_LOW, PINNED_LOW + "-long", BARE + "-high", SHIMMED_FLASH, SHIMMED_FLASH + "-long"):
+    for name in (PINNED_LOW, PINNED_LOW + "-long", BARE + "-high", M3_LOW, M3_LOW + "-long"):
         assert thinks(name, OFF_BODY), name
         assert thinks(name, None), name
 
@@ -91,7 +95,7 @@ def test_a_bare_name_thinks_unless_the_body_turns_it_off():
 
 def test_a_top_level_reasoning_effort_of_none_is_off_on_any_name():
     # A caller's top-level reasoning_effort overrides the name; "none" is the one off value.
-    for name in (BARE, PINNED_LOW, SHIMMED_FLASH):
+    for name in (BARE, PINNED_LOW, M3_LOW):
         assert not thinks(name, {"reasoning_effort": "none"}), name
 
 
@@ -122,35 +126,38 @@ def test_the_factory_sends_the_non_thinking_set_to_a_bare_qwen4_name_told_not_to
     assert _sent(llm) == NON_THINKING_SET
 
 
-def test_the_judge_keeps_temperature_zero_and_nothing_else():
-    llm = get_litellm_llm(JUDGE, temperature=0, **agentic_thinking_kwargs(JUDGE))
+def test_a_non_qwen4_judge_would_keep_temperature_zero_and_nothing_else():
+    llm = get_litellm_llm(OTHER, temperature=0, **agentic_thinking_kwargs(OTHER))
     assert _sent(llm) == {"temperature": 0, "top_p": None, "presence_penalty": None}
-    body, tokens = thinking_policy(JUDGE, 4096)
-    llm = get_litellm_llm(JUDGE, temperature=0, max_tokens=tokens, extra_body=body)
+    body, tokens = thinking_policy(OTHER, 4096)
+    llm = get_litellm_llm(OTHER, temperature=0, max_tokens=tokens, extra_body=body)
     assert _sent(llm) == {"temperature": 0, "top_p": None, "presence_penalty": None}
 
 
-def test_the_judges_fallback_is_the_original_model_and_takes_the_cards_thinking_set(monkeypatch):
+def test_the_judge_and_its_fallback_are_qwen4_and_take_the_cards_thinking_set(monkeypatch):
+    # 2026-12-17: the judge is the DGX Qwen4 `-low`, its fallback the M3's. Both judges' call
+    # sites ask for temperature 0; neither may reach Qwen4.
     from content_pipeline.content_config import ContentConfig
 
-    monkeypatch.delenv("JUDGE_FALLBACK_MODEL", raising=False)
-    monkeypatch.delenv("FALLBACK_TEXT_MODEL", raising=False)
+    for var in ("JUDGE_MODEL", "JUDGE_FALLBACK_MODEL", "FALLBACK_TEXT_MODEL"):
+        monkeypatch.delenv(var, raising=False)
 
-    fallback = ContentConfig().judge_fallback_model
-    assert fallback == PINNED_LOW
-    llm = get_litellm_llm(fallback, temperature=0, **agentic_thinking_kwargs(fallback))
-    assert _sent(llm) == {**THINKING_SET, "presence_penalty": None}
-    body, tokens = thinking_policy(fallback, 4096)
-    llm = get_litellm_llm(fallback, temperature=0, max_tokens=tokens, extra_body=body)
-    assert _sent(llm) == {**THINKING_SET, "presence_penalty": None}
+    cfg = ContentConfig()
+    assert (cfg.judge_model, cfg.judge_fallback_model) == (PINNED_LOW, M3_LOW)
+    for route in (cfg.judge_model, cfg.judge_fallback_model):
+        llm = get_litellm_llm(route, temperature=0, **agentic_thinking_kwargs(route))
+        assert _sent(llm) == {**THINKING_SET, "presence_penalty": None}, route
+        body, tokens = thinking_policy(route, 4096)
+        llm = get_litellm_llm(route, temperature=0, max_tokens=tokens, extra_body=body)
+        assert _sent(llm) == {**THINKING_SET, "presence_penalty": None}, route
 
 
 def test_a_non_qwen4_route_keeps_the_configured_temperature(monkeypatch):
     monkeypatch.setattr(litellm_mod.content_cfg, "temperature", 0.8)
-    body, tokens = thinking_policy(JUDGE, 8000)
-    llm = get_litellm_llm(JUDGE, temperature=None, max_tokens=tokens, extra_body=body)
+    body, tokens = thinking_policy(OTHER, 8000)
+    llm = get_litellm_llm(OTHER, temperature=None, max_tokens=tokens, extra_body=body)
     assert _sent(llm) == {"temperature": 0.8, "top_p": None, "presence_penalty": None}
-    assert _sent(get_litellm_llm(JUDGE, temperature=0.9))["temperature"] == 0.9
+    assert _sent(get_litellm_llm(OTHER, temperature=0.9))["temperature"] == 0.9
 
 
 # ── the Qwen3.6 MoE (parked by the fleet 2026-12-09) was neither thinking nor Qwen4 ──
@@ -161,25 +168,3 @@ def test_the_m3_qwen36_alternative_is_neither_a_thinking_route_nor_qwen4():
         assert agentic_thinking_kwargs(name) == {}, name
         llm = get_litellm_llm(name, temperature=0)
         assert _sent(llm) == {"temperature": 0, "top_p": None, "presence_penalty": None}, name
-
-
-# ── the retired name, through the factory: what the host env still asks for ──
-def test_the_factory_builds_the_retired_flash_next_name_as_qwen4_thinking_at_low(monkeypatch):
-    # /etc/craicgpt.env on .75 named this route for WRITE_MODEL and BRAIN_MODEL when this
-    # was written, and env beats the default: until it moves, every writer, translator and
-    # brain call is built exactly like this. It must keep the card's thinking set, the
-    # level the fleet's shim runs at, the reasoning headroom and the timeout floor.
-    monkeypatch.delenv("LLM_THINKING_MODELS", raising=False)
-    monkeypatch.setattr(litellm_mod.content_cfg, "request_timeout", 180.0)
-    monkeypatch.setattr(litellm_mod.content_cfg, "max_tokens", 4096)
-    thinking_low = {"chat_template_kwargs": {"enable_thinking": True}, "reasoning_effort": "low"}
-    for name in (SHIMMED_FLASH, SHIMMED_FLASH + "-long"):
-        body, tokens = thinking_policy(name, 8000)
-        writer = get_litellm_llm(name, temperature=0.8, max_tokens=tokens, extra_body=body)
-        brain = get_litellm_llm(name, **agentic_thinking_kwargs(name))
-        for llm in (writer, brain):
-            assert _sent(llm) == {**THINKING_SET, "presence_penalty": None}, name
-            assert llm.extra_body == thinking_low, name
-            assert llm.request_timeout == litellm_mod.THINKING_MIN_TIMEOUT_S, name
-        assert writer.max_tokens == 8000 + litellm_mod.THINKING_REASONING_TOKENS, name
-        assert brain.max_tokens == 4096 + litellm_mod.THINKING_REASONING_TOKENS, name

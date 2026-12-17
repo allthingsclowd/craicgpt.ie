@@ -180,8 +180,9 @@ craicgpt. Task-defs/workflows are (re)registered with
 A multilingual run is *long* — English plus five translations plus narration is many minutes of
 back-to-back model calls, so a single blip used to be expensive. `writer._default_generate` now
 wraps generation in `run_with_fallback(local=write_model` (M3)`, fallback=FALLBACK_TEXT_MODEL`
-(DGX)`)` — the other way round until 2026-12-09, when the writer became the abliterated Qwen4 on
-the M3: a transient M3 failure **crosses to the DGX** instead of crashing the run, and
+(DGX)`)` — the other way round until 2026-12-09, when the writer moved to the M3 (the
+abliterated Qwen4 then, the abliterated DeepSeek V4.1 Flash since 2026-12-17; translations on its
+`-long` twin, `TRANSLATE_MODEL`): a transient M3 failure **crosses to the DGX** instead of crashing the run, and
 the published `_text_model` still records which box actually answered (honest attribution).
 Because `translate.py`, the editor's brief, the About page and the podcast banter all route
 through `_default_generate`, they inherit the resilience for free — no extra wiring per caller.
