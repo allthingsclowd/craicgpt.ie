@@ -76,34 +76,27 @@ logger = logging.getLogger(__name__)
 # `enable_thinking: false` (the agent loops, brain and rubric judge, send no flag).
 THINKING_REASONING_TOKENS = 2048
 _QWEN4_ROUTES = ("dgx/vllm/qwen4-35b-a3b-nvfp4", "m3/llamacpp/qwen4-35b-a3b-q8kxl")
-# The abliterated Qwen4 on the M3's mlx-serve (the writer and brain since 2026-12-09). Its
-# name pins no level and its thinking is OFF unless asked, so it is a thinking route here
-# bare and `-long` only: thinking_policy asks it for `low`, the level the stock `-low` route
-# ran this pipeline at. Measured 2026-12-09 through the proxy: asked for `low` it reasoned in
-# 38 characters (right answer), and this repo's writer ran a fun story in 3.2 s and a German
-# translation in 3.7 s, no fallback, no Chinese (one call each).
-_UNPINNED_THINKING_ROUTES = ("m3/mlxserve/qwen4-35b-a3b-unc-8bit",)
-# TRANSITIONAL: Flash-Next's retired name. The fleet still answers it (from Qwen4, at
-# low), so it takes Qwen4's thinking headroom AND Qwen4's sampling (is_qwen4_route).
-# /etc/craicgpt.env on .75 sets WRITE_MODEL / BRAIN_MODEL itself (it named this
-# route when this was written), and every craicgpt task pulls this branch before it
-# runs: the code lands before the env moves. Delete this entry once the env names a
-# Qwen4 route.
-# NOT in this list: m3/mlx/qwen3.6-35b-a3b-unsloth-8bit, the Qwen3.6 MoE (thinking off),
-# parked by the fleet on 2026-12-09.
-_RETIRED_THINKING_ROUTES = ("dgx/vllm/qwen3.8-flash-next-fp4",)
+# 2026-12-17 (Graham): the WRITER and the research brain are the abliterated DeepSeek V4.1
+# Flash 1214 on the M3's mlx-serve; the judges are the stock Qwen4 above. Its bare name pins
+# no level (mlx-serve thinks at its default, high, when asked nothing), so thinking_policy
+# asks it for `low`, the level this pipeline's writer has always run at. The fleet may add
+# `-high` / `-low` twins as it does for Qwen4; they are listed too, so an env line naming one
+# keeps the reasoning headroom and the timeout.
+# Smoke test 2026-12-17, direct to :8094 at low: a json_schema article in 6.5 s (153
+# reasoning tokens) and two structured web_search tool calls in 2.5 s.
+# The abliterated Qwen4 (m3/mlxserve/qwen4-35b-a3b-unc-8bit) left this list: its route was
+# switched off on 2026-12-17. So did Flash-Next's retired name (dgx/vllm/qwen3.8-flash-next-fp4):
+# no env on .75 named it after 2026-12-09.
+_DEEPSEEK_ROUTES = ("m3/mlxserve/deepseek-v4.1-flash-1214-unc",)
 # The levels the fleet pins by route name (Qwen4 also takes `xhigh`; no route pins it).
 _PINNED_EFFORTS = ("high", "low")
 # The suffix of a route's twin on the proxy's 1800 s, no-retry envelope.
 _LONG_SUFFIX = "-long"
 _DEFAULT_THINKING_MODELS = ",".join(
-    [f"{base}{level}{envelope}"
-     for base in _QWEN4_ROUTES
-     for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
-     for envelope in ("", _LONG_SUFFIX)]
-    + [f"{base}{envelope}"
-       for base in (*_UNPINNED_THINKING_ROUTES, *_RETIRED_THINKING_ROUTES)
-       for envelope in ("", _LONG_SUFFIX)]
+    f"{base}{level}{envelope}"
+    for base in (*_QWEN4_ROUTES, *_DEEPSEEK_ROUTES)
+    for level in ("", *(f"-{effort}" for effort in _PINNED_EFFORTS))
+    for envelope in ("", _LONG_SUFFIX)
 )
 
 # The level sent to a thinking route whose name pins none: what Flash-Next ran at.
@@ -121,6 +114,16 @@ _UNPINNED_EFFORT = "low"
 # stand until someone measures a real edition; a call that needs longer belongs on a
 # `-long` route name.
 THINKING_MIN_TIMEOUT_S = 360.0
+
+# A `-long` route is the proxy's 1800 s, no-retry envelope (translations). The client waits
+# as long as the proxy does and does not retry either: three 1800 s attempts would eat the
+# morning, and run_with_fallback crosses to the other box on the first failure anyway.
+LONG_MIN_TIMEOUT_S = 1800.0
+
+# DeepSeek's card asks for max_tokens >= 256K (the whole window) or none; a small cap returns
+# reasoning with no answer. 32,768 is the floor the fleet's research sets for a caller that
+# must cap (Unsloth's benchmark setting). Every DeepSeek call is floored here.
+DEEPSEEK_MIN_MAX_TOKENS = 32768
 
 
 def thinking_models() -> frozenset[str]:
@@ -158,9 +161,17 @@ def thinking_policy(model: str, max_tokens: int) -> tuple[dict[str, Any], int]:
         return (
             {"chat_template_kwargs": {"enable_thinking": True},
              "reasoning_effort": pinned_effort(model) or _UNPINNED_EFFORT},
-            max_tokens + THINKING_REASONING_TOKENS,
+            max_tokens_for(model, max_tokens + THINKING_REASONING_TOKENS),
         )
-    return {"chat_template_kwargs": {"enable_thinking": False}}, max_tokens
+    return {"chat_template_kwargs": {"enable_thinking": False}}, max_tokens_for(model, max_tokens)
+
+
+def max_tokens_for(model: str, max_tokens: int) -> int:
+    """``max_tokens`` for ``model``: unchanged, except DeepSeek's floor
+    (:data:`DEEPSEEK_MIN_MAX_TOKENS`)."""
+    if is_deepseek_route(model):
+        return max(max_tokens, DEEPSEEK_MIN_MAX_TOKENS)
+    return max_tokens
 
 
 def agentic_thinking_kwargs(model: str) -> dict[str, Any]:
@@ -192,16 +203,33 @@ def agentic_thinking_kwargs(model: str) -> dict[str, Any]:
 # Every other model keeps exactly the temperature its call site asked for.
 QWEN4_THINKING_SAMPLING = {"temperature": 1.0, "top_p": 0.95}
 QWEN4_NON_THINKING_SAMPLING = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
-
-
-def _is_shimmed_qwen4_route(model: str) -> bool:
-    """A retired name the fleet still answers from Qwen4, pinned at low."""
-    return model.removesuffix(_LONG_SUFFIX) in _RETIRED_THINKING_ROUTES
+# DeepSeek V4.1's card: temperature 1.0, top_p 1.0, one set whether it thinks or not (top_k 0
+# and min_p 0 are mlx-serve's defaults already). Never temperature 0.
+DEEPSEEK_SAMPLING = {"temperature": 1.0, "top_p": 1.0}
 
 
 def is_qwen4_route(model: str) -> bool:
-    """True for a Qwen4 route name, and for a retired name the fleet answers from Qwen4."""
-    return "qwen4" in model or _is_shimmed_qwen4_route(model)
+    """True for a Qwen4 route name."""
+    return "qwen4" in model
+
+
+def is_deepseek_route(model: str) -> bool:
+    """True for a DeepSeek route name."""
+    return "deepseek" in model
+
+
+def is_abliterated_route(model: str) -> bool:
+    """True for a build with its refusals removed: the fleet names them ``…-unc…``."""
+    return "-unc" in model or "abliterat" in model
+
+
+def refuse_abliterated_judge(model: str) -> None:
+    """Raise ``ValueError`` if ``model`` is an abliterated build (the DeepSeek writer
+    included). A judge must be a stock model, never the one that writes (Graham,
+    2026-12-17: generation on the abliterated DeepSeek, validation on Qwen4). Raised inside
+    one grading attempt, so the judge's fallback grades instead."""
+    if is_abliterated_route(model):
+        raise ValueError(f"refusing {model} as a judge: an abliterated build never judges")
 
 
 def thinks(model: str, extra_body: Optional[dict]) -> bool:
@@ -215,7 +243,7 @@ def thinks(model: str, extra_body: Optional[dict]) -> bool:
     body = extra_body or {}
     if body.get("reasoning_effort") == "none":
         return False
-    if pinned_effort(model) or _is_shimmed_qwen4_route(model):
+    if pinned_effort(model):
         return True
     return (body.get("chat_template_kwargs") or {}).get("enable_thinking") is not False
 
@@ -223,16 +251,22 @@ def thinks(model: str, extra_body: Optional[dict]) -> bool:
 def sampling_for(model: str, *, thinking: bool, temperature: float) -> dict[str, float]:
     """The sampling keys to send to ``model``.
 
-    A Qwen4 route gets the model card's set for its mode, whatever ``temperature`` the
-    call site asked for. Any other model gets that ``temperature`` and nothing else.
+    A Qwen4 route gets the model card's set for its mode, and a DeepSeek route its card's
+    one set, whatever ``temperature`` the call site asked for. Any other model gets that
+    ``temperature`` and nothing else.
     """
+    if is_deepseek_route(model):
+        return dict(DEEPSEEK_SAMPLING)
     if not is_qwen4_route(model):
         return {"temperature": temperature}
     return dict(QWEN4_THINKING_SAMPLING if thinking else QWEN4_NON_THINKING_SAMPLING)
 
 
 def request_timeout_for(model: str) -> float:
-    """Per-call client timeout: the configured one, floored for a thinking route."""
+    """Per-call client timeout: the configured one, floored for a thinking route and
+    raised to the proxy's envelope for a ``-long`` route."""
+    if model.endswith(_LONG_SUFFIX):
+        return max(content_cfg.request_timeout, LONG_MIN_TIMEOUT_S)
     if model in thinking_models():
         return max(content_cfg.request_timeout, THINKING_MIN_TIMEOUT_S)
     return content_cfg.request_timeout
@@ -338,9 +372,10 @@ def get_litellm_llm(
 
     Args:
         model: A route name from the grazlab catalog (e.g.
-            ``m3/mlx/qwen3.8-27b-8bit``).
+            ``m3/mlxserve/deepseek-v4.1-flash-1214-unc``).
         temperature: Override the configured default. Honoured for every model except
-            a Qwen4 route, which always gets the model card's set (:func:`sampling_for`).
+            a Qwen4 or DeepSeek route, which always gets its model card's set
+            (:func:`sampling_for`).
         max_tokens: Override the configured default.
         extra_body: Extra request body fields forwarded to the proxy — e.g.
             ``{"chat_template_kwargs": {"enable_thinking": False}}`` to turn off
@@ -376,9 +411,12 @@ def get_litellm_llm(
         base_url=content_cfg.litellm_base_url,
         api_key=content_cfg.litellm_api_key,
         **sampling,
-        max_tokens=content_cfg.max_tokens if max_tokens is None else max_tokens,
-        # Floored for a thinking route — see THINKING_MIN_TIMEOUT_S.
+        # Floored for DeepSeek — see DEEPSEEK_MIN_MAX_TOKENS.
+        max_tokens=max_tokens_for(
+            model, content_cfg.max_tokens if max_tokens is None else max_tokens),
+        # Floored for a thinking route — see THINKING_MIN_TIMEOUT_S; a `-long` route waits
+        # as long as the proxy and is not retried (LONG_MIN_TIMEOUT_S).
         timeout=request_timeout_for(model),
-        max_retries=2,
+        max_retries=0 if model.endswith(_LONG_SUFFIX) else 2,
         **kwargs,
     )

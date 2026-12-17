@@ -92,11 +92,13 @@ def language_name(code: str) -> str:
 # The translation call (mirrors writer._default_generate, with a bigger cap)
 # ─────────────────────────────────────────────────────────────────────────────
 def _default_translate(prompt: str) -> str:
-    """The real translation LLM call: the multilingual write model, RAW TEXT.
+    """The real translation LLM call: ``translate_model`` (the writer's ``-long`` twin,
+    on the proxy's 1800 s envelope), RAW TEXT.
 
     No lenient JSON parse any more — the reply is marker-delimited prose, and
     :func:`_parse_items` owns the only parsing that happens."""
-    return _default_generate_text(prompt, max_tokens=_TRANSLATE_MAX_TOKENS)
+    return _default_generate_text(prompt, max_tokens=_TRANSLATE_MAX_TOKENS,
+                                  model=content_cfg.translate_model)
 
 
 _MARKER = "===T{i}==="
@@ -399,7 +401,7 @@ def translate_paper(
         return out
 
     gen = generate or _default_translate
-    edition["translated_by"] = content_cfg.write_model
+    edition["translated_by"] = content_cfg.translate_model
 
     holds: list[str] = []
     sections: list[tuple[str, Callable[[], bool]]] = [

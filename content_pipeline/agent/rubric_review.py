@@ -8,12 +8,15 @@ LLM judge that grades the finished edition against an explicit rubric, run via
 ``content_cfg.judge_model``.
 
 THE JUDGE IS INDEPENDENT: ``content_cfg.judge_model`` defaults to
-``m3/mlx/qwen3.8-27b-8bit`` (Qwen3.8-27B dense, since 2026-12-09) — a *different* model
-from the writer (Qwen4), so it is a genuine second opinion, not the author marking its
-own homework. It runs locally, drives the ``RubricMiddleware`` reviewer-agent loop to
-a clean stop, and falls back ONCE to ``content_cfg.judge_fallback_model`` on a grader
-error: the original model, the stock Qwen4 ``-low`` (Graham, 2026-12-09), which takes the
-model card's sampling.
+``dgx/vllm/qwen4-35b-a3b-nvfp4-low`` (the stock Qwen4 on the DGX, since 2026-12-17; Graham:
+generation on the abliterated DeepSeek, validation on Qwen4) — a *different* model family on
+a different box from the writer (DeepSeek V4.1 Flash on the M3), so it is a genuine second
+opinion, not the author marking its own homework. It runs locally, drives the
+``RubricMiddleware`` reviewer-agent loop to a clean stop, and falls back ONCE to
+``content_cfg.judge_fallback_model`` on a grader error: the same stock Qwen4 on the M3,
+``m3/llamacpp/qwen4-35b-a3b-q8kxl-low``. Both take the Qwen4 card's sampling. An abliterated
+route is refused as a judge (``refuse_abliterated_judge``); the fallback grades instead.
+(History: Qwen3.8-27B judged 2026-12-09 to 2026-12-17, qwen3-coder-next before.)
 
 OKF GROUNDING (June 2026)
 -------------------------
@@ -82,7 +85,11 @@ from typing import Any, Optional
 
 from content_pipeline.content_config import content_cfg
 from content_pipeline.okf import bundle_from_json, flatten_for_judge
-from content_pipeline.providers.litellm import agentic_thinking_kwargs, get_litellm_llm
+from content_pipeline.providers.litellm import (
+    agentic_thinking_kwargs,
+    get_litellm_llm,
+    refuse_abliterated_judge,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -327,10 +334,14 @@ def _grade_once(model_name: str, view: str, *, rubric: str = EDITION_RUBRIC,
     from deepagents import RubricMiddleware, create_deep_agent
 
     captured: list[dict] = []
+    # The judge is never an abliterated build (Graham, 2026-12-17: the DeepSeek writer is
+    # abliterated; Qwen4 validates). Raising here makes grade_edition try its fallback.
+    refuse_abliterated_judge(model_name)
     # A non-thinking route gets no extra kwargs (its template default, as before); a
     # thinking route (the Qwen4 routes) gets the level its name pins, with room for it.
-    # temperature=0 holds for the judge (the 27B); the fallback is a Qwen4 route and
-    # gets the model card's sampling from the factory instead (it has no 0 mode).
+    # temperature=0 is what a non-Qwen4 judge would keep; the default judge and its
+    # fallback are Qwen4 routes and get the model card's sampling from the factory instead
+    # (Qwen4 has no 0 mode).
     llm = get_litellm_llm(model_name, temperature=0, **agentic_thinking_kwargs(model_name))
     middleware = RubricMiddleware(
         model=llm,

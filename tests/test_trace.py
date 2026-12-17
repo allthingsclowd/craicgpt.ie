@@ -33,11 +33,11 @@ def test_as_list_is_json_serialisable():
 
 def test_fallback_event_is_recorded():
     rec = TraceRecorder()
-    rec.fallback("brain", local="dgx/vllm/qwen4-35b-a3b-nvfp4-low",
-                 to="m3/mlx/qwen3.8-27b-8bit", reason="timeout")
+    rec.fallback("write", local="m3/mlxserve/deepseek-v4.1-flash-1214-unc",
+                 to="dgx/vllm/qwen4-35b-a3b-nvfp4-low", reason="timeout")
     e = rec.as_list()[0]
     assert e["kind"] == "fallback"
-    assert e["detail"]["to"] == "m3/mlx/qwen3.8-27b-8bit"
+    assert e["detail"]["to"] == "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
 
 
 # ── extracting a trace from a real agent run's messages ──────────────────────

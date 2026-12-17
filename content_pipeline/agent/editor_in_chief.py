@@ -104,21 +104,23 @@ def _read_editor_cv() -> str:
 def build_brain(model_name: Optional[str] = None) -> BaseChatModel:
     """Return the tool-calling model that drives the agent loop.
 
-    Defaults to the configured brain route (DGX vLLM Qwen4 — confirmed
-    tool-calling-capable). Construction does no network I/O.
+    Defaults to the configured brain route (the abliterated DeepSeek V4.1 Flash on the
+    M3's mlx-serve since 2026-12-17; it returned structured ``web_search`` calls on a
+    two-tool prompt). Construction does no network I/O.
 
-    TUTORIAL: reasoning vs tool calls. On a thinking route (the Qwen4 routes) the brain
-    thinks at the level its route NAME pins (``agentic_thinking_kwargs``): LOW on the
-    default ``…-low`` route, HIGH if ``BRAIN_MODEL`` names the ``…-high`` one (see
+    TUTORIAL: reasoning vs tool calls. On a thinking route (the Qwen4 and DeepSeek routes)
+    the brain thinks at the level its route NAME pins (``agentic_thinking_kwargs``): LOW on
+    a bare or ``…-low`` name, HIGH if ``BRAIN_MODEL`` names a ``…-high`` one (see
     ``content_config.brain_model`` for that trade-off). vLLM's ``--reasoning-parser
     qwen4`` returns that reasoning in ``reasoning_content``, apart from both
     ``.content`` and the ``tool_calls`` parsed by ``--tool-call-parser qwen4`` —
     so the deep agent's tool loop never sees it. Other routes get no thinking flag
     at all, i.e. exactly the template default they always ran on.
 
-    Sampling: no temperature is passed, so a non-Qwen4 brain runs at the configured
-    ``CONTENT_TEMPERATURE``; a Qwen4 brain gets the model card's set from the factory
-    (``providers.litellm.sampling_for``: 1.0 / top_p 0.95 when thinking).
+    Sampling: no temperature is passed, so another brain runs at the configured
+    ``CONTENT_TEMPERATURE``; a Qwen4 or DeepSeek brain gets its model card's set from the
+    factory (``providers.litellm.sampling_for``: Qwen4 1.0 / top_p 0.95 when thinking,
+    DeepSeek 1.0 / 1.0), and DeepSeek a ``max_tokens`` of at least 32,768.
     """
     model = model_name or content_cfg.brain_model
     return get_litellm_llm(model, **agentic_thinking_kwargs(model))

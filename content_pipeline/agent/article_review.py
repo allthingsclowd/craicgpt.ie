@@ -20,9 +20,11 @@ Split, per ``deciding-deterministic-vs-llm``:
 
 One BATCHED judge call (not N) returns the list of fabricated layout refs, so the
 call count stays bounded (the gemma-490-call runaway lesson). Local-first via the
-grazlab LiteLLM proxy with a cross-box local fallback. The 27B answers with thinking off
-(its template); the fallback, the stock Qwen4, thinks at `low` and its reasoning arrives
-apart from the content (on the live 2026-12-09 edition: ok, 18 articles, 22 s).
+grazlab LiteLLM proxy with a cross-box local fallback. Since 2026-12-17 the judge is the
+stock Qwen4 `-low` on the DGX and its fallback the same model on the M3; both think at `low`
+and their reasoning arrives apart from the content (the stock Qwen4 on the live 2026-12-09
+edition: ok, 18 articles, 22 s). An abliterated route (the DeepSeek writer) is refused as a
+judge (providers/litellm.refuse_abliterated_judge) and the fallback grades instead.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from content_pipeline.agent.rubric_review import _clip, _host
 from content_pipeline.content_config import content_cfg
 from content_pipeline.providers.litellm import (
     get_litellm_llm,
+    refuse_abliterated_judge,
     run_with_fallback,
     thinking_policy,
 )
@@ -156,7 +159,9 @@ def _grade_articles_once(model_name: str, view: str) -> Optional[dict]:
     Monkeypatched in tests. Thinking follows ``thinking_policy`` (off, so the reply is
     clean JSON — except on a thinking route, whose reasoning the engine returns apart).
     Temperature 0 is for the judge's own model; if ``model_name`` is a Qwen4 route the
-    factory sends the model card's sampling instead (Qwen4 has no temperature-0 mode)."""
+    factory sends the model card's sampling instead (Qwen4 has no temperature-0 mode).
+    An abliterated route (the DeepSeek writer) raises here, so the fallback grades."""
+    refuse_abliterated_judge(model_name)
     extra_body, max_tokens = thinking_policy(model_name, content_cfg.max_tokens)
     llm = get_litellm_llm(
         model_name,
