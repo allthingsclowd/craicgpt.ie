@@ -53,8 +53,8 @@ site is both a working newspaper and a live deep-agents tutorial.
         │
         ▼  6. JUDGE (in-pipeline) — rubric_review.grade_edition: a deepagents
            RubricMiddleware grades the finished ENGLISH edition (harmless/on-brand/
-           attributed) ONCE on an INDEPENDENT local judge (Qwen3.8-27B, M3 :8086 —
-           distinct from the writer's Qwen4), the stock Qwen4 its one fallback. GROUNDED ON THE
+           attributed) ONCE on an INDEPENDENT local judge (stock Qwen4 on the DGX —
+           distinct from the writer's DeepSeek), the M3's stock Qwen4 its one fallback. GROUNDED ON THE
            OKF BUNDLE: the judge checks against the code-verified research, not its
            training data, so fresh stories aren't false-flagged as "made up"
         │
@@ -136,7 +136,7 @@ craicgpt.ie/
 │   │   ├── trace.py               ← TraceRecorder → "Under the Hood" payload
 │   │   ├── cli.py                 ← run / gate / validate / verdict / consensus / …
 │   │   ├── review.py              ← validate_paper, verdict exchange, gate consensus
-│   │   ├── rubric_review.py       ← in-pipeline RubricMiddleware judge (Qwen3.8-27B, independent) → verdict-rubric.json
+│   │   ├── rubric_review.py       ← in-pipeline RubricMiddleware judge (stock Qwen4 on the DGX, independent) → verdict-rubric.json
 │   │   ├── i18n_html.py           ← per-language frontend/<lang>/{index,about}.html (translated <head> + hreflang)
 │   │   └── publish.py             ← S3 publish (per-language prefix) + versioning + CloudFront invalidation
 │   ├── generate/                  ← deterministic writers + images
@@ -201,13 +201,14 @@ python -m content_pipeline.agent.cli validate --date 2026-06-05 --check-links
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `LITELLM_BASE_URL` | The one proxy that fronts the fleet | grazlab proxy |
-| `BRAIN_MODEL` | Research-agent route (needs tool-calling; the abliterated Qwen4, same as the writer) | `m3/mlxserve/qwen4-35b-a3b-unc-8bit` |
-| `WRITE_MODEL` | Prose-writing route (the abliterated Qwen4 on the M3) | `m3/mlxserve/qwen4-35b-a3b-unc-8bit` |
+| `BRAIN_MODEL` | Research-agent route (needs tool-calling; the abliterated DeepSeek V4.1 Flash, same as the writer) | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` |
+| `WRITE_MODEL` | Prose-writing route (the abliterated DeepSeek V4.1 Flash on the M3) | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` |
+| `TRANSLATE_MODEL` | Translation route (the writer's `-long` twin, 1800 s) | `m3/mlxserve/deepseek-v4.1-flash-1214-unc-long` |
 | `IMAGE_MODEL` | Image route for the leads + fun desk | `m3/comfy/qwen-image-2.1` |
 | `IMAGE_FALLBACK_MODEL` | Per-image fallback (shares 2.1's encoder + VAE; no reload) | `m3/comfy/qwen-image-2.1-turbo` |
 | `IMAGE_THUMBNAIL_MODEL` / `IMAGE_THUMBNAIL_FALLBACK_MODEL` | The 10 AI shorts: Turbo first, 2.1 behind | `m3/comfy/qwen-image-2.1-turbo` / `m3/comfy/qwen-image-2.1` |
-| `JUDGE_MODEL` | Both judges' route (independent of the writer) | `m3/mlx/qwen3.8-27b-8bit` |
-| `JUDGE_FALLBACK_MODEL` | Both judges' one fallback: the original model (stock Qwen4, never the abliterated build); both failing HOLDs the edition | follows `FALLBACK_TEXT_MODEL` (`dgx/vllm/qwen4-35b-a3b-nvfp4-low`) |
+| `JUDGE_MODEL` | Both judges' route (independent of the writer; never an abliterated build) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` |
+| `JUDGE_FALLBACK_MODEL` | Both judges' one fallback (the stock Qwen4 on the M3); both failing HOLDs the edition | `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` |
 | `FALLBACK_TEXT_MODEL` | The writer's local cross-box fallback (only on primary failure; the proxy has no frontier route) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` |
 
 > The canonical env table lives in [`AGENTS.md`](../AGENTS.md#environment-variables); this is

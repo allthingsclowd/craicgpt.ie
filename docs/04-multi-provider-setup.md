@@ -38,9 +38,9 @@ different model? Change the string. That's the whole multi-provider story.
 
 | Box | Role | Example routes |
 |-----|------|----------------|
-| **DGX Spark** | The writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
-| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated Qwen4) + images + **independent rubric judge** + **TTS voice clones** | `m3/mlxserve/qwen4-35b-a3b-unc-8bit`, `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/mlx/qwen3.8-27b-8bit`, `Qwen3-TTS` (mlx-audio) |
-| **Fallback** | Local (the proxy has **no** frontier route): the writer's and the judges' both cross to the stock Qwen4 on the DGX, the original model | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer and judges) |
+| **DGX Spark** | The **independent rubric judge** and the writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
+| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated DeepSeek V4.1 Flash) + images + the judges' fallback + **TTS voice clones** | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` (+ `-long` for translations), `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`, `Qwen3-TTS` (mlx-audio) |
+| **Fallback** | Local (the proxy has **no** frontier route): the writer crosses to the stock Qwen4 on the DGX, the judge to the stock Qwen4 on the M3 | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` (judges) |
 
 Route names come from the fleet catalog (`grazlab-llm-fleet` repo, `catalog/models.yaml`).
 Promoting a new model there makes it reachable here by name — no code change. The proxy
@@ -55,25 +55,29 @@ The config picks a route per *role* (override any with an env var):
 
 ```python
 # content_pipeline/content_config.py
-brain_model         = os.getenv("BRAIN_MODEL",        "m3/mlxserve/qwen4-35b-a3b-unc-8bit")         # research agent loop (abliterated Qwen4)
-write_model         = os.getenv("WRITE_MODEL",        "m3/mlxserve/qwen4-35b-a3b-unc-8bit")         # article prose (abliterated Qwen4)
+brain_model         = os.getenv("BRAIN_MODEL",        "m3/mlxserve/deepseek-v4.1-flash-1214-unc")  # research agent loop (abliterated DeepSeek)
+write_model         = os.getenv("WRITE_MODEL",        "m3/mlxserve/deepseek-v4.1-flash-1214-unc")  # article prose (abliterated DeepSeek)
+translate_model     = os.getenv("TRANSLATE_MODEL",    "m3/mlxserve/deepseek-v4.1-flash-1214-unc-long")  # translations, 1800 s
 image_model         = os.getenv("IMAGE_MODEL",        "m3/comfy/qwen-image-2.1")               # illustrations (leads + fun)
 image_thumbnail_model = os.getenv("IMAGE_THUMBNAIL_MODEL", "m3/comfy/qwen-image-2.1-turbo")  # the 10 shorts
 fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low")   # the writer's cross-box fallback
 ```
 
 - **brain** needs solid tool-calling (it drives the agentic search/curation loop). Since
-  2026-12-09 it is the abliterated Qwen4 on the M3, the same route as the writer (craicgpt runs
-  on the abliterated model: it is a training website). Its name pins no level, so
-  `thinking_policy` asks it for `low`, the level the pipeline's time budgets were set at. The
-  agent loop has no in-app fallback and the route has no proxy fallback. Asked for `low`, it
-  returned a structured `web_search` call 3/3 on a two-tool prompt (2026-12-09). The way back is
+  2026-12-17 it is the abliterated DeepSeek V4.1 Flash 1214 on the M3, the same route as the
+  writer (Graham: generation on the abliterated model, validation on Qwen4; the abliterated
+  Qwen4 held it from 2026-12-09). Its name pins no level, so `thinking_policy` asks it for
+  `low`, the level the pipeline's time budgets were set at. The agent loop has no in-app
+  fallback; the proxy falls the route back to the stock DGX Qwen4 `-low`. Asked for `low` it
+  returned structured `web_search` calls on a two-tool prompt (2026-12-17). The way back is
   one line:
   `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low`, or `-high` for the higher level (Qwen4's model
   card says lower effort fails more often in multi-turn agentic work; `-high` is several times
   slower per turn, and the research budget has not been re-measured at it).
-- **write** produces the prose: since 2026-12-09 the abliterated Qwen4 (refusals removed) on the
-  M3, behind mlx-serve. Its cross-box fallback is stock Qwen4 on the DGX (the writer until then),
+- **write** produces the prose: since 2026-12-17 the abliterated DeepSeek V4.1 Flash 1214
+  (refusals removed) on the M3, behind mlx-serve; translations run on its `-long` twin
+  (`TRANSLATE_MODEL`, the proxy's 1800 s envelope). Its cross-box fallback is stock Qwen4 on
+  the DGX (the writer until 2026-12-09, and since 2026-12-17 also the judge),
   which handles the small structured calls well — and, crucially, accepts `response_format: json_schema`
   (the older 3.6 route *stalls* on a schema rather than erroring, which is worse than failing).
 - **image** is Qwen-Image 2.1 (7B DiT + Qwen3-VL-8B encoder, BF16, via ComfyUI on the M3) at
@@ -113,8 +117,9 @@ Sampling is the second per-model quirk, and it lives in the same file. Qwen4's m
 gives two sampling sets and no temperature-0 mode, so `get_litellm_llm` sends a Qwen4 route
 the card's set whatever the call site asked for (`sampling_for`: temperature 1.0 / top_p 0.95
 when thinking; 0.7 / 0.8 / presence_penalty 1.5 when not). Every other model keeps the
-temperature its call site passed: the judge's 0 (the 27B). The writer, its fallback and the
-judges' fallback are all Qwen4, so the configured 0.8 reaches no default route today.
+temperature its call site passed, except DeepSeek, which takes its own card's one set
+(temperature 1.0, top_p 1.0) and a `max_tokens` of at least 32,768. The writer is DeepSeek and
+its fallback and both judges are Qwen4, so the configured 0.8 reaches no default route today.
 
 This is the v3 analogue of v2's `convert_system_message_to_human=True` Gemini quirk — a
 single place to encode "what this particular model needs", without leaking it into the
@@ -158,15 +163,16 @@ If both attempts fail it raises — never a silent dud. See
 LITELLM_BASE_URL=https://llm.grazlab.thescriptingpaddy.com/v1
 LITELLM_API_KEY=sk-no-key-required
 
-BRAIN_MODEL=m3/mlxserve/qwen4-35b-a3b-unc-8bit   # agent loop; the abliterated Qwen4, same as the writer
-WRITE_MODEL=m3/mlxserve/qwen4-35b-a3b-unc-8bit   # the abliterated Qwen4
+BRAIN_MODEL=m3/mlxserve/deepseek-v4.1-flash-1214-unc   # agent loop; the abliterated DeepSeek, same as the writer
+WRITE_MODEL=m3/mlxserve/deepseek-v4.1-flash-1214-unc   # the abliterated DeepSeek
+TRANSLATE_MODEL=m3/mlxserve/deepseek-v4.1-flash-1214-unc-long   # translations
 IMAGE_MODEL=m3/comfy/qwen-image-2.1
 IMAGE_FALLBACK_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_FALLBACK_MODEL=m3/comfy/qwen-image-2.1
 FALLBACK_TEXT_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low   # the writer's cross-box fallback
-JUDGE_MODEL=m3/mlx/qwen3.8-27b-8bit                  # both judges
-JUDGE_FALLBACK_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low  # both judges' one fallback: the original (stock) model
+JUDGE_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low            # both judges: stock Qwen4, DGX
+JUDGE_FALLBACK_MODEL=m3/llamacpp/qwen4-35b-a3b-q8kxl-low  # both judges' one fallback: stock Qwen4, M3
 
 SERPER_API_KEY=...                  # web_search via Serper.dev (doc 05)
 

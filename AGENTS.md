@@ -25,6 +25,18 @@ the system — a failed call crosses to the other box, not to a hosted API. It d
 heavily commented, and the website's "Under the Hood" drawer replays the agent's
 actual run from a trace embedded in each edition.
 
+> **Update 2026-12-17 — the DeepSeek writer and the Qwen4 judge (Graham's decision).**
+> Content GENERATION (the research brain, articles, fun stories, banter, image gags, brief,
+> About, translations) runs on the **abliterated DeepSeek V4.1 Flash 1214** on the M3's
+> mlx-serve, `m3/mlxserve/deepseek-v4.1-flash-1214-unc` (translations on its `-long` twin),
+> keyless for now. VALIDATION (both judges) runs on the stock **Qwen4-35B-A3B on the DGX**,
+> `dgx/vllm/qwen4-35b-a3b-nvfp4-low`, falling back in-app to the M3's stock Qwen4
+> `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`. The judge is never an abliterated build (both judges
+> refuse one). Qwen3.8 is gone from the live code: Qwen3.8-27B no longer judges, and Flash-Next's
+> retired name is no longer shimmed. The abliterated Qwen4 (`m3/mlxserve/qwen4-35b-a3b-unc-8bit`),
+> the writer from 2026-12-09, was switched off on 2026-12-17. See "Using DeepSeek and Qwen4"
+> below and "Text routes in prod (2026-12-17)" under Deployment.
+
 > **History:** this was once a 3-way *model comparator* (Claude/Gemini/local on the
 > same prompt). That v2 is **dead.** The live system is the v3 deep-agent daily
 > paper described here. Ignore `content_pipeline/{agents,chains,prompts,publisher,tools}/`
@@ -97,7 +109,7 @@ run_edition (content_pipeline/agent/editor_in_chief.py)
    │
    ├─ 3. WRITE (deterministic) — generate/writer.py turns candidates into prose
    │      (AI section in one JSON call; each fun story in Graham's voice, crediting
-   │      the creator). LiteLLM brain + writer = the ABLITERATED Qwen4-35B-A3B on the M3 (mlx-serve, Graham 2026-12-09), stock DGX Qwen4 the writer's cross-box fallback.
+   │      the creator). LiteLLM brain + writer = the ABLITERATED DeepSeek V4.1 Flash 1214 on the M3 (mlx-serve, Graham 2026-12-17), stock DGX Qwen4 the writer's cross-box fallback.
    │      MOTO items carry a hard "this is a BIKE, never a car" constraint + a
    │      car-noun check with ONE re-write (writer.car_words_in).
    │      _snap_ai_sources forces every written source_url onto a validated candidate.
@@ -124,7 +136,7 @@ run_edition (content_pipeline/agent/editor_in_chief.py)
    │
    ├─ 6. JUDGE (in-pipeline, rubric_review.grade_edition) — a deepagents
    │      RubricMiddleware grades the FINISHED edition (harmless/on-brand/attributed)
-   │      on an INDEPENDENT local model (Qwen3.8-27B dense, M3 :8086 — distinct from the writer; the stock Qwen4 -low, the original model, its one fallback).
+   │      on an INDEPENDENT local model (stock Qwen4 -low on the DGX — distinct from the writer, never abliterated; the M3's stock Qwen4 -low its one fallback).
    │      Verdict → paper["edition"]["rubric"]; cli publishes the EN draft + images +
    │      verdict-rubric.json to S3 preview/.  (This in-pipeline rubric REPLACED the
    │      old decoupled two-VM openclaw+hermes review.)  ← English is judged ONCE.
@@ -227,10 +239,10 @@ generation — one extra LLM pass over the prose, preserving URLs/images/credits
 | `content_pipeline/agent/trace.py` | `TraceRecorder` + `extract_trace` → `context.agent_trace` for the "Under the Hood" drawer |
 | `content_pipeline/agent/cli.py` | CLI entry: `run` / `gate` / `validate` / `verdict` / `consensus` / `override` / … + the gate's link-check |
 | `content_pipeline/agent/review.py` | `validate_paper` (structural), verdict exchange, `gate`/`compute_consensus` (default required set = the single `rubric` judge); the HITL **passive-approval** (escalate → auto-publish after `CRAICGPT_HITL_PASSIVE_MINUTES`, fenced by structural validity) + the `force-publish`/`remove-and-publish`/`hold` directives |
-| `content_pipeline/agent/rubric_review.py` | `grade_edition`: in-pipeline deepagents **RubricMiddleware** judge on an **independent** local model (`m3/mlx/qwen3.8-27b-8bit`, M3 :8086 — Qwen3.8-27B dense, distinct from the writer, since 2026-12-09; qwen3-coder-next before; its one fallback is the original model, the stock Qwen4 `-low`) → `verdict-rubric.json`; replaced the two-VM consensus. (The podcast-banter gate `grade_podcast_script` was REMOVED 2026-06-10 — too strict.) |
+| `content_pipeline/agent/rubric_review.py` | `grade_edition`: in-pipeline deepagents **RubricMiddleware** judge on an **independent** local model (`dgx/vllm/qwen4-35b-a3b-nvfp4-low`, the stock Qwen4 on the DGX, since 2026-12-17; Qwen3.8-27B 2026-12-09 to 12-17, qwen3-coder-next before; its one fallback is the M3's stock Qwen4 `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`; an abliterated route is refused as a judge) → `verdict-rubric.json`; replaced the two-VM consensus. (The podcast-banter gate `grade_podcast_script` was REMOVED 2026-06-10 — too strict.) |
 | `content_pipeline/agent/publish.py` | S3 publish (preview↔content), versioning, CloudFront invalidation. `publish_paper(language=…)` stores translations under `<lang>/content/…` (English stays at root); each language keeps its own `versions.json` |
 | `content_pipeline/generate/writer.py` | Deterministic article writers (AI section, fun story, editor's brief, About page). `_default_generate` now wraps generation in `run_with_fallback(local=write_model M3, fallback=FALLBACK_TEXT_MODEL DGX)` (since 2026-12-09; the boxes were the other way round before) — a failed or unloaded M3 route crosses to the DGX instead of crashing a multi-minute run; translate/brief/about/banter/image gags inherit it |
-| `content_pipeline/generate/translate.py` | **Multi-lingual:** `translate_paper(paper, language)` translates a COMPILED English edition's prose into another language (reuses the writer's robust chat→JSON path), preserving URLs/images/credits/persona; stamps `edition.translated_by`; per-section English fallback on failure. Write-once, translate-many |
+| `content_pipeline/generate/translate.py` | **Multi-lingual:** `translate_paper(paper, language)` translates a COMPILED English edition's prose into another language on `TRANSLATE_MODEL` (the writer's `-long` twin; the writer's raw-text path and its fallback), preserving URLs/images/credits/persona; stamps `edition.translated_by` with that route; per-section English fallback on failure. Write-once, translate-many |
 | `content_pipeline/agent/i18n_html.py` | **Multi-lingual:** generates `frontend/<lang>/{index,about}.html` from the English templates (translated `<title>`/`<meta>`/`<html lang>` + hreflang + lang-prefixed nav) at deploy time |
 | `content_pipeline/generate/images.py` + `image_styles.py` | Image generation + the **daily cartoon rotation** (`style_for_edition`, a day-ordinal cycle so consecutive editions never repeat) + the **render tiers** (`HERO`/`STANDARD`/`THUMBNAIL`, `render_spec_for`; each names its primary + fallback route via `RenderSpec.model`/`.fallback_model`) + **steps per model** (`RouteProfile`/`profile_for`: 2.1 takes the tier's 40, Turbo's 8 are fixed by its sigma schedule so no `steps` is sent, a FLUX rollback keeps 28/20/20) + the **per-image deadline** (`images.image_deadline`) + the **text policy** (`RenderSpec.allows_text` vs `TEXT_STEP_FLOOR=20`) and `negative_prompt_for`. `generate_image`/`save_image` carry `size`/`steps`/`seed`/`negative_prompt` via `extra_body` — the ONLY four parameters the ComfyUI shim honours; anything else is silently ignored and returns a full-cost image with HTTP 200, so verify by wall-clock, never by a 200. The saved filename hashes the prompt **and** the render spec, or a 512px thumbnail collides with a 1024px hero |
 | `content_pipeline/generate/image_preflight.py` | The **memory pre-flight** (fleet #219/#222): reads the shim's `/health` (pressure normal, ≥ `IMAGE_PREFLIGHT_MIN_FREE_GB` available, not stuck on a job older than `IMAGE_PREFLIGHT_MAX_JOB_AGE_S`), tolerating absent fields (fleet #230 adds them); waits briefly, then pages `decision_needed` once via `notifications.notify_image_preflight` (SAFE, passive action "proceed") and proceeds. Never raises, never blocks |
@@ -415,36 +427,47 @@ Live editions are stored at `s3://<bucket>/content/<YYYY>/<MM>/<DD>/paper_conten
   the **same** `validate_source_link`.
 - Do NOT treat the root `test_*.py` as live tests (stale Lambda-era). Real tests live in `tests/`.
 - Do NOT commit `.env` files.
-- Do NOT send temperature 0 (or any hand-picked sampling) to a Qwen4 route, and do NOT turn
-  its thinking off to save time. See "Using Qwen4" below.
+- Do NOT send temperature 0 (or any hand-picked sampling) to a Qwen4 or DeepSeek route, and do
+  NOT turn its thinking off to save time. See "Using DeepSeek and Qwen4" below.
+- Do NOT make an abliterated route (the DeepSeek writer, anything `-unc`) a judge: both judges
+  refuse one (`providers/litellm.refuse_abliterated_judge`).
 
 ---
 
-## Using Qwen4 (the writer and the research brain)
+## Using DeepSeek and Qwen4 (the writer and the judge)
 
-**Since 2026-12-09 craicgpt runs on the ABLITERATED Qwen4** (Graham: "Use abliterated models for
-craicgpt demo content generation"; "Craicgpt should be on the abliterated model!!!! It's a
-training website"): `m3/mlxserve/qwen4-35b-a3b-unc-8bit`, an 8-bit MLX build with its refusals
-removed, on mlx-serve on the M3 (`:8094`), `candidate` in the fleet catalog and used here by his
-order. It is the research brain and the writer: it writes every published word (articles, fun
-stories, image gags, brief, About, translations, banter) and the "generated by" stamp names it.
-Only the judges are another model. The route differs from the stock names in four ways (fleet
-AGENTS.md § mlx-serve):
+**Since 2026-12-17 craicgpt writes on the ABLITERATED DeepSeek V4.1 Flash 1214 and judges on the
+stock Qwen4** (Graham's decision: content generation on the abliterated model, validation on
+Qwen4 on the DGX; keyless for now). `m3/mlxserve/deepseek-v4.1-flash-1214-unc` is DeepSeek V4.1 Flash with its refusals removed, on
+mlx-serve on the M3 (`:8094`). It is the research brain and the writer: it writes every
+published word (articles, fun stories, image gags, brief, About, banter) and its `-long` twin
+writes the translations; the "generated by" stamp names it. The abliterated Qwen4
+(`m3/mlxserve/qwen4-35b-a3b-unc-8bit`) held the job from 2026-12-09 until its route was switched
+off on 2026-12-17.
 
-- its name pins no level and its thinking is off unless asked; it is in `LLM_THINKING_MODELS`,
-  so `thinking_policy` asks it for `low`, the level the stock `-low` route ran this pipeline at;
-- the proxy falls it back onto nothing, by design; for the writer `FALLBACK_TEXT_MODEL` (stock
-  DGX Qwen4) is the only net, and `run_with_fallback` logs when it is used; the brain, an agent
-  loop, has none (a dead route ends the research phase with what the VFS holds);
-- it is keyless, so any LAN machine can unload it (fleet #291); the writer then crosses to the DGX;
-- it shares the M3 with the images, so a render slows it (the image gags, brief, About and
-  translations run during or after the renders).
+What the DeepSeek route takes (fleet research #319, `docs/research/dsv41-reasoning-effort.md` in
+`grazlab-llm-fleet`; all applied by route NAME in `providers/litellm.py`):
 
-It takes the model card's sampling like every Qwen4 name (`is_qwen4_route`: the name contains
-`qwen4`). Asked for `low` it returned a structured `web_search` call 3/3 on a two-tool prompt
-(2026-12-09). The stock names below are the writer's fallback and the way back: one env line
-each (`WRITE_MODEL=` / `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low`); the judge is not Qwen4
-and its fallback follows `FALLBACK_TEXT_MODEL`, so nothing else moves with them.
+- **Sampling: temperature 1.0, top_p 1.0** (the card's one set; `DEEPSEEK_SAMPLING`), whatever the
+  call site asks. Never temperature 0. `is_deepseek_route`: the name contains `deepseek`.
+- **Effort in words only**: `low`, `high`, `xhigh`. mlx-serve ignores an integer and thinks at its
+  default (high) instead; `medium` is not a DeepSeek level. The bare name pins none, so
+  `thinking_policy` asks it for `low`, the level this pipeline's writer has always run at.
+- **`max_tokens` ≥ 32,768** (`DEEPSEEK_MIN_MAX_TOKENS`, applied in `thinking_policy` and in
+  `get_litellm_llm`). The card asks for ≥ 256K or none; a small cap returns reasoning and no answer.
+- **The proxy falls it back to `dgx/vllm/qwen4-35b-a3b-nvfp4-low`**, the same route as
+  `FALLBACK_TEXT_MODEL`, the writer's in-app net (`run_with_fallback` logs when it is used). Read
+  `x-litellm-attempted-fallbacks` to know which model answered a call. The brain, an agent loop,
+  has no in-app net.
+- **`-long`** (translations, `TRANSLATE_MODEL`) is the proxy's 1800 s, no-retry envelope: the
+  client waits as long (`LONG_MIN_TIMEOUT_S`) and does not retry either.
+- **Keyless**: any LAN machine can unload it; the writer then crosses to the DGX.
+- **It shares the M3 with the images**, so a render slows it.
+- Smoke test 2026-12-17, direct to `:8094` at `low`: a `json_schema` article in 6.5 s (153
+  reasoning tokens), two structured `web_search` tool calls in 2.5 s.
+
+The stock names are the way back: one env line each (`WRITE_MODEL=` / `BRAIN_MODEL=` /
+`TRANSLATE_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low`).
 
 Qwen4-35B-A3B is the fleet's primary on both boxes since 2026-12-05. Source of truth: the
 fleet catalog (`catalog/models.yaml` in `grazlab-llm-fleet`) and the model card,
@@ -455,10 +478,11 @@ fleet catalog (`catalog/models.yaml` in `grazlab-llm-fleet`) and the model card,
 
 | Name | Level | Used here for |
 |---|---|---|
-| `dgx/vllm/qwen4-35b-a3b-nvfp4-low` | pinned low | `FALLBACK_TEXT_MODEL` (the writer's net since 2026-12-09; the writer and brain before). The proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` |
+| `dgx/vllm/qwen4-35b-a3b-nvfp4-low` | pinned low | `JUDGE_MODEL` (both judges, since 2026-12-17) and `FALLBACK_TEXT_MODEL` (the writer's net since 2026-12-09; the writer and brain before). The proxy falls it back to `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` |
+| `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` | pinned low | `JUDGE_FALLBACK_MODEL` (both judges' one in-app fallback, since 2026-12-17) |
 | `…-high` | pinned high | not a default. For an interactive or multi-turn agent; the card says low effort fails more often there |
 | the bare name | the engine's default (high) for a caller that sends no level; a caller's keys pass through, and `thinking_policy` here sends it `low` | probes and evals only |
-| any of them + `-long` | same level, the proxy's 1800 s no-retry envelope | long jobs; nothing uses one today, and the client timeout here stays `CONTENT_REQUEST_TIMEOUT` (floor 360 s on a thinking route), so raise that with it |
+| any of them + `-long` | same level, the proxy's 1800 s no-retry envelope | long jobs (the DeepSeek writer's `-long` runs the translations); the client waits 1800 s on any `-long` name and does not retry |
 
 Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-high`
 (or `WRITE_MODEL=…`). `thinking_policy` reads the level off the name.
@@ -472,13 +496,13 @@ Switching level is one env line and no code: `BRAIN_MODEL=dgx/vllm/qwen4-35b-a3b
 | Non-thinking | the bare name with `enable_thinking: false`; any name with a top-level `reasoning_effort: "none"` (it overrides the name's level; nothing here sends it) | `temperature: 0.7`, `top_p: 0.8`, `presence_penalty: 1.5` |
 
 - **There is no temperature-0 mode.** A judge, gate or JSON step that passes `temperature=0`
-  gets the card's set when its model is Qwen4. `CONTENT_TEMPERATURE` and the writer's retry
-  nudge do not reach Qwen4 either. Every other model keeps exactly what its call site sent
-  (the judge on the 27B keeps 0).
+  gets the card's set when its model is Qwen4 (both judges' call sites ask for 0; the default
+  judges are Qwen4, so neither gets it). `CONTENT_TEMPERATURE` and the writer's retry nudge do
+  not reach Qwen4 or DeepSeek either. Every other model keeps exactly what its call site sent.
 - `top_k`, `min_p` and the repetition penalty are the engines' defaults already (the card's
   values) and are not sent: they are not OpenAI-standard keys.
-- "Is Qwen4" = the name contains `qwen4`, or is `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`),
-  the retired name the fleet still answers from Qwen4 at low (`is_qwen4_route`).
+- "Is Qwen4" = the name contains `qwen4` (`is_qwen4_route`). Flash-Next's retired name is no
+  longer shimmed (2026-12-17): an env naming it should name `dgx/vllm/qwen4-35b-a3b-nvfp4-low`.
 
 **Levels.** `xhigh`, `high`, `low`. `medium`, `minimal` and `max` are an HTTP 400 on both
 engines; the card's `off` is a 400 on the DGX (the fleet's measurement; send `none`).
@@ -495,35 +519,32 @@ default: a framework that can should pass the assistant's `reasoning_content` ba
 multi-turn history (nothing here plumbs it).
 
 **Known defect.** Qwen4 sometimes glues a Chinese word into prose in another language
-(QwenLM/Qwen4#15: 4 answers in 120 on the stock DGX route, 10 in 120 on the abliterated writer with
-thinking off, not measured at `low`). The per-article gate flags it
-(`language_leak`, advisory); see "Output JSON Schema" above.
+(QwenLM/Qwen4#15: 4 answers in 120 on the stock DGX route, 10 in 120 on the abliterated Qwen4 with
+thinking off, not measured at `low`). Qwen4 now writes only when DeepSeek falls back; DeepSeek's
+own leak rate is not measured. The per-article gate flags it (`language_leak`, advisory); see
+"Output JSON Schema" above.
 
-**The judge is a different model, on purpose.** `JUDGE_MODEL` is `m3/mlx/qwen3.8-27b-8bit`
-(2026-12-09, Graham: "Replace qwen3.8 as the judge every where once verified"; on the live
-2026-12-09 edition it graded APPROVE, `satisfied`, in 41 s, as coder-next had, and the
-per-article judge passed all 18 articles in 10 s). When the judge is unavailable the
-ORIGINAL model validates (Graham, 2026-12-09: "coder-next is not required . If the judge
-is unavailable then use the original model to validate"): both judges fall back ONCE to
-`JUDGE_FALLBACK_MODEL`, which follows `FALLBACK_TEXT_MODEL`, the stock Qwen4
-`dgx/vllm/qwen4-35b-a3b-nvfp4-low`; never the abliterated build. With the 27B made
-unavailable on the live 2026-12-09 edition, the fallback approved it (`satisfied`, 14 s)
-and passed all 18 articles (22 s). coder-next, the judge until that day, is no longer used
-here. The trade-off is accepted:
-- a fallback grade is Qwen4 grading Qwen4 prose, and its own model's when the writer fell
-  back too;
-- it takes the card's sampling (the 27B keeps temperature 0), so a regrade can flip;
-- worst case to a HOLD grows: the 27B's attempts, then the fallback's at a 360 s floor;
-- on a starved M3 the proxy has already failed the 27B over to the same stock route, so
-  the in-app fallback asks that model again, not a second one.
+**The judge is a different model, on purpose.** Since 2026-12-17 `JUDGE_MODEL` is the stock
+Qwen4 `dgx/vllm/qwen4-35b-a3b-nvfp4-low` on the DGX: a different family and a different box from
+the DeepSeek writer (Graham: validation on Qwen4). Both judges (the edition rubric and the
+per-article check) fall back ONCE to `JUDGE_FALLBACK_MODEL`, the same stock Qwen4 on the M3,
+`m3/llamacpp/qwen4-35b-a3b-q8kxl-low`; it no longer follows `FALLBACK_TEXT_MODEL`, which is the
+judge itself now. **A judge is never an abliterated build**: `_grade_once` and
+`_grade_articles_once` call `refuse_abliterated_judge`, so a misconfigured `JUDGE_MODEL` naming
+the writer raises inside the attempt and the fallback grades; both failing HOLDs the edition.
 
-The verdict's `judge_model` names the fallback whenever the fallback was asked (on a HOLD
-no judge could give, the last route tried, with the result saying so). The Qwen3.6 MoE was parked on
-2026-12-09 (fleet `conductor/workers/parked-2026-12-09/`). One caveat that is the fleet's,
-not this repo's: when the M3 is saturated the proxy falls the 27B back to that same stock Qwen4
-under the 27B's own name. This repo cannot see that from the name, so such a call still
-carries the judge's `temperature: 0` and names the 27B (`x-litellm-attempted-fallbacks` says
-when it happened).
+Trade-offs accepted:
+- both judges take the Qwen4 card's sampling (thinking at low, temperature 1.0), so a regrade
+  can flip;
+- the judge is also the writer's fallback: when DeepSeek fell back, the judge grades its own
+  model's prose;
+- worst case to a HOLD: the judge's attempts, then the fallback's, each at a 360 s floor;
+- the proxy may fail the DGX judge over to the M3 Qwen4 under the judge's name, so the in-app
+  fallback asks that model again (`x-litellm-attempted-fallbacks` says when it happened).
+
+History: Qwen3.8-27B (M3 :8086) judged from 2026-12-09 to 2026-12-17, coder-next before it. On the
+live 2026-12-09 edition the stock Qwen4 `-low` approved the edition (`satisfied`, 14 s) and passed
+all 18 articles (22 s) when Qwen3.8-27B was made unavailable.
 
 ---
 
@@ -543,11 +564,12 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 |----------|----------|---------|
 | `LITELLM_BASE_URL` | No | `https://llm.grazlab.thescriptingpaddy.com/v1` |
 | `LITELLM_API_KEY` | No | `sk-no-key-required` |
-| `BRAIN_MODEL` (research; the multi-turn agent) | No | `m3/mlxserve/qwen4-35b-a3b-unc-8bit` (the abliterated Qwen4, 2026-12-09; no net: an agent loop has no in-app fallback and the proxy gives this route none). The stock way back: `dgx/vllm/qwen4-35b-a3b-nvfp4-low`, or `-high` for the higher level |
-| `WRITE_MODEL` (prose + translation + banter) | No | `m3/mlxserve/qwen4-35b-a3b-unc-8bit` (the abliterated Qwen4 on the M3, Graham 2026-12-09; no proxy fallback, so `FALLBACK_TEXT_MODEL` is its net) |
-| `JUDGE_MODEL` (both judges: the edition rubric and the per-article check) | No | `m3/mlx/qwen3.8-27b-8bit` (independent of the writer; 2026-12-09, was `m3/mlx/qwen3-coder-next-4bit`) |
-| `JUDGE_FALLBACK_MODEL` (both judges' one fallback) | No | follows `FALLBACK_TEXT_MODEL` (`dgx/vllm/qwen4-35b-a3b-nvfp4-low`): the original model validates when the judge is unavailable (Graham 2026-12-09; was `m3/mlx/qwen3-coder-next-4bit`). Never the abliterated build. Both judges failing HOLDs the edition |
-| `CONTENT_TEMPERATURE` (a text call that names no temperature) | No | `0.8`. Does not reach a Qwen4 route, which gets the model card's sampling by name ("Using Qwen4" above) |
+| `BRAIN_MODEL` (research; the multi-turn agent) | No | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` (the abliterated DeepSeek V4.1 Flash, 2026-12-17; no in-app net, the proxy falls it back to the stock DGX Qwen4 `-low`). The stock way back: `dgx/vllm/qwen4-35b-a3b-nvfp4-low`, or `-high` for the higher level |
+| `WRITE_MODEL` (prose + banter + gags + brief) | No | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` (the abliterated DeepSeek V4.1 Flash on the M3, Graham 2026-12-17; `FALLBACK_TEXT_MODEL` is its in-app net, the proxy falls it back to the same route) |
+| `TRANSLATE_MODEL` (translations) | No | `m3/mlxserve/deepseek-v4.1-flash-1214-unc-long` (the writer's twin on the proxy's 1800 s envelope; the client waits 1800 s, no retry). `edition.translated_by` names it |
+| `JUDGE_MODEL` (both judges: the edition rubric and the per-article check) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (the stock Qwen4 on the DGX, 2026-12-17; was `m3/mlx/qwen3.8-27b-8bit`). Never an abliterated build: both judges refuse one |
+| `JUDGE_FALLBACK_MODEL` (both judges' one fallback) | No | `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` (the stock Qwen4 on the M3, 2026-12-17; no longer follows `FALLBACK_TEXT_MODEL`). Both judges failing HOLDs the edition |
+| `CONTENT_TEMPERATURE` (a text call that names no temperature) | No | `0.8`. Does not reach a Qwen4 or DeepSeek route, which gets its model card's sampling by name ("Using DeepSeek and Qwen4" above) |
 | `IMAGE_MODEL` (hero + fun) | No | `m3/comfy/qwen-image-2.1` (40 steps; 148–175s at 1024²) |
 | `IMAGE_FALLBACK_MODEL` (hero + fun, per image) | No | `m3/comfy/qwen-image-2.1-turbo` (fixed 8 steps; shares 2.1's encoder + VAE, so no reload) |
 | `IMAGE_THUMBNAIL_MODEL` (the 10 shorts) | No | `m3/comfy/qwen-image-2.1-turbo` (Graham, 2026-11-02; ~30s at 768²) |
@@ -562,8 +584,8 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 | `ENABLE_NARRATION` | No | `true` |
 | `CRAICGPT_LANGUAGES` (multi-lingual: the daily set) | No | `en,de,es,it,ja,fr` |
 | `CRAICGPT_SOURCE_LANGUAGE` (always generated natively; the rest are translations) | No | `en` |
-| `FALLBACK_TEXT_MODEL` (local cross-box; the writer's fallback) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (stock Qwen4, 2026-12-09; MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error). The judges' fallback follows it unless `JUDGE_FALLBACK_MODEL` is set |
-| `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 name: `dgx/vllm/qwen4-35b-a3b-nvfp4` and `m3/llamacpp/qwen4-35b-a3b-q8kxl`, each bare, `-high` and `-low`, each with its `-long` twin; the abliterated `m3/mlxserve/qwen4-35b-a3b-unc-8bit` bare and `-long` (it pins no level, so it is asked for `low`); plus the retired `dgx/vllm/qwen3.8-flash-next-fp4` (+`-long`) while the fleet still answers it. The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both |
+| `FALLBACK_TEXT_MODEL` (local cross-box; the writer's fallback) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (stock Qwen4, 2026-12-09; MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error). Since 2026-12-17 the same route as the judge |
+| `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 and DeepSeek name: `dgx/vllm/qwen4-35b-a3b-nvfp4`, `m3/llamacpp/qwen4-35b-a3b-q8kxl` and `m3/mlxserve/deepseek-v4.1-flash-1214-unc`, each bare, `-high` and `-low`, each with its `-long` twin. The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both (DeepSeek keeps its 32,768 `max_tokens` floor either way) |
 | `SERPER_API_KEY` | Yes (web_search) | — |
 | `MIN_AI_SOURCES` (hard floor) / `MIN_FUN_SOURCES` (target only since 2026-06-11) | No | `11` / `4` |
 | `AI_FEED_HOURS` | No | `48` |
@@ -594,7 +616,25 @@ The autonomous schedule (`craicgpt_daily_0500` @05:00 generate-and-judge,
 **in-pipeline** at generation time, so the old agent-VM `craicgpt-review.timer` is retired.
 The daily workflow `craicgpt_daily_content` (v3) chains **generate → narrate → gate**.
 
-### Text routes in prod (the abliterated Qwen4 + the 27B judge, 2026-12-09) — the env moves AFTER the merge
+### Text routes in prod (2026-12-17: the DeepSeek writer + the Qwen4 judge) — the env moves WITH the merge
+
+`/etc/craicgpt.env` on `.75` pins `WRITE_MODEL`, `BRAIN_MODEL` and `JUDGE_MODEL` itself (set on
+2026-12-09 to the abliterated Qwen4 and the Qwen3.8-27B), and env beats the default. The
+abliterated Qwen4 route was switched off on 2026-12-17, so until the env moves the 05:00 run
+researches on a dead route. Only once the proxy serves `m3/mlxserve/deepseek-v4.1-flash-1214-unc` (+ `-long`), after the merge
+and before 05:00 UTC, back the file up and then:
+
+- delete the `WRITE_MODEL`, `BRAIN_MODEL` and `JUDGE_MODEL` lines (or set the first two to
+  `m3/mlxserve/deepseek-v4.1-flash-1214-unc` and `JUDGE_MODEL` to `dgx/vllm/qwen4-35b-a3b-nvfp4-low`);
+- delete any `JUDGE_FALLBACK_MODEL`, `TRANSLATE_MODEL` or `LLM_THINKING_MODELS` line, so the
+  code's defaults hold (an old `LLM_THINKING_MODELS` would drop DeepSeek's thinking level);
+- a `FALLBACK_TEXT_MODEL` line, if any, must name `dgx/vllm/qwen4-35b-a3b-nvfp4-low`;
+- no line may name `qwen3.8` or `qwen4-35b-a3b-unc-8bit`
+  (`grep -nE 'qwen3\.8|unc-8bit' /etc/craicgpt.env` prints nothing).
+
+The worker reads the file at every task and pulls this branch first: no restart.
+
+### Text routes in prod (the abliterated Qwen4 + the Qwen3.8-27B judge, 2026-12-09) — history
 
 `/etc/craicgpt.env` on `.75` pins `WRITE_MODEL`, `BRAIN_MODEL` and `JUDGE_MODEL` itself, and env
 beats the default. After the merge: set `WRITE_MODEL` and `BRAIN_MODEL` to
@@ -607,7 +647,7 @@ first.
 ### Text routes in prod (Qwen4, 2026-12-05) — history
 
 (Read on `.75` 2026-12-09: the env had moved to `dgx/vllm/qwen4-35b-a3b-nvfp4-low`, so no env names the
-retired Flash-Next route any more and `_RETIRED_THINKING_ROUTES` can go in its own change.)
+retired Flash-Next route any more and `_RETIRED_THINKING_ROUTES` can go in its own change; it went on 2026-12-17.)
 
 Qwen4-35B-A3B replaced Qwen3.8-Flash-Next as the fleet's primary. The code defaults name
 `dgx/vllm/qwen4-35b-a3b-nvfp4-low`, but `/etc/craicgpt.env` on `.75` sets `WRITE_MODEL` and

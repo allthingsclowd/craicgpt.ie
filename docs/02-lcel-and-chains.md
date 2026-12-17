@@ -109,7 +109,7 @@ from content_pipeline.providers.litellm import run_with_fallback
 
 result = run_with_fallback(
     lambda model: (prompt | get_litellm_llm(model) | StrOutputParser() | RunnableLambda(loads_lenient)).invoke(inputs),
-    local_model="m3/mlxserve/qwen4-35b-a3b-unc-8bit",       # WRITE_MODEL: the abliterated Qwen4, M3
+    local_model="m3/mlxserve/deepseek-v4.1-flash-1214-unc",  # WRITE_MODEL: the abliterated DeepSeek, M3
     fallback_model="dgx/vllm/qwen4-35b-a3b-nvfp4-low",      # FALLBACK_TEXT_MODEL: stock Qwen4, DGX
     validate=lambda out: bool(out and out.get("headliner")),   # empty/garbage → fall back
 )
