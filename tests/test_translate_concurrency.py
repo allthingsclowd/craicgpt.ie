@@ -198,3 +198,21 @@ def test_promoting_staged_drafts_does_not_translate(monkeypatch):
     monkeypatch.setattr(cli.content_cfg, "translate_concurrency", 3)
     assert cli._publish_translations_live("2026-12-18") == {
         "de": "published", "es": "published", "it": "published"}
+
+
+def test_an_early_exit_cancels_the_languages_still_queued(monkeypatch):
+    # An interrupt or an early return in the caller must not sit through every queued
+    # translation (~8 min each) before the process can stop.
+    from content_pipeline.agent import cli
+    from content_pipeline.generate import translate
+
+    tracker = _Tracker(delay={"de": 0.05, "es": 0.3, "it": 0.3, "ja": 0.3, "fr": 0.3})
+    monkeypatch.setattr(translate, "translate_paper", tracker)
+    monkeypatch.setattr(cli.content_cfg, "translate_concurrency", 1)
+    started = time.monotonic()
+    for item in cli._translate_languages(_paper(), ["de", "es", "it", "ja", "fr"]):
+        assert item[0] == "de"
+        break                                 # the caller stops after the first language
+    assert time.monotonic() - started < 0.9   # es may finish; it, ja and fr never start
+    time.sleep(0.5)
+    assert tracker.peak == 1
