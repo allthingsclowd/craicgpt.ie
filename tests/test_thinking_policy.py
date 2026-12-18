@@ -7,8 +7,8 @@ DeepSeek writer), that the level follows a pinned route NAME, and that every wri
 translate / judge / brain call site routes through it.
 
 Since 2026-12-17 (Graham) the writer and the research brain are the abliterated DeepSeek
-V4.1 Flash 1214 on the M3, whose bare name pins no level; translations run on its `-long`
-twin; the stock DGX Qwen4 `-low` is the writer's net AND the judge; the M3's stock Qwen4
+V4.1 Flash 1214 on the M3, whose bare name pins no level; since 2026-12-18 translations run
+on the stock DGX Qwen4 `-low-long`; the stock DGX Qwen4 `-low` is the writer's net AND the judge; the M3's stock Qwen4
 `-low` is the judges' fallback. DeepSeek's own contract is in tests/test_deepseek_writer.py.
 """
 
@@ -253,6 +253,19 @@ def test_writer_off_route_unchanged(monkeypatch):
 
 
 def test_translate_text_call_uses_the_policy(monkeypatch):
+    from content_pipeline.generate import translate, writer
+
+    # The translator since 2026-12-18: the stock DGX Qwen4 at low on the long envelope.
+    monkeypatch.setattr(writer.content_cfg, "translate_model", STOCK_LOW + "-long")
+    calls = _capture(monkeypatch, "hallo")
+    assert translate._default_translate("p") == "hallo"
+    model, kw = calls[0]
+    assert model == STOCK_LOW + "-long"
+    assert kw["extra_body"] == ON
+    assert kw["max_tokens"] == translate._TRANSLATE_MAX_TOKENS + THINKING_REASONING_TOKENS
+
+
+def test_an_env_pinned_deepseek_translator_keeps_its_floor(monkeypatch):
     from content_pipeline.generate import translate, writer
 
     monkeypatch.setattr(writer.content_cfg, "translate_model", WRITER + "-long")

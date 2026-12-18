@@ -1,7 +1,8 @@
 """The DeepSeek writer and the Qwen4 judge (Graham, 2026-12-17).
 
-Content GENERATION (research brain, writer, translations, banter, gags) moves to the
-abliterated DeepSeek V4.1 Flash 1214 on the M3's mlx-serve; VALIDATION (both judges) moves
+Content GENERATION (research brain, writer, banter, gags) moves to the
+abliterated DeepSeek V4.1 Flash 1214 on the M3's mlx-serve (translations too, until
+2026-12-18, when they moved back to the DGX Qwen4: tests/test_translate_on_dgx.py); VALIDATION (both judges) moves
 to the stock Qwen4 on the DGX, with the M3's stock Qwen4 as the judges' in-app fallback.
 The judge is never the DeepSeek route, nor any abliterated build.
 
@@ -34,7 +35,8 @@ DS_LONG = DS + "-long"
 STOCK_DGX_LOW = "dgx/vllm/qwen4-35b-a3b-nvfp4-low"
 STOCK_M3_LOW = "m3/llamacpp/qwen4-35b-a3b-q8kxl-low"
 OLD_UNC = "m3/mlxserve/qwen4-35b-a3b-unc-8bit"
-_ROUTE_VARS = ("WRITE_MODEL", "BRAIN_MODEL", "TRANSLATE_MODEL", "JUDGE_MODEL",
+_ROUTE_VARS = ("WRITE_MODEL", "BRAIN_MODEL", "TRANSLATE_MODEL", "TRANSLATE_FALLBACK_MODEL",
+               "JUDGE_MODEL",
                "JUDGE_FALLBACK_MODEL", "FALLBACK_TEXT_MODEL", "LLM_THINKING_MODELS")
 
 
@@ -51,10 +53,12 @@ def _cfg():
 
 
 # ── Who does what ────────────────────────────────────────────────────────────
-def test_deepseek_writes_and_researches_and_translates_on_its_long_twin():
+def test_deepseek_writes_and_researches_but_no_longer_translates():
     cfg = _cfg()
     assert cfg.write_model == cfg.brain_model == DS
-    assert cfg.translate_model == DS_LONG
+    # 2026-12-18: translations moved to the DGX Qwen4 (tests/test_translate_on_dgx.py).
+    assert not is_deepseek_route(cfg.translate_model)
+    assert not is_deepseek_route(cfg.translate_fallback_model)
     # The writer's in-app net stays the stock DGX Qwen4 (the proxy falls DeepSeek back
     # to the same route).
     assert cfg.fallback_text_model == STOCK_DGX_LOW
@@ -80,7 +84,8 @@ def test_the_judges_fallback_is_its_own_setting(monkeypatch):
 
 def test_no_default_names_a_retired_route():
     cfg = _cfg()
-    routes = {cfg.write_model, cfg.brain_model, cfg.translate_model, cfg.judge_model,
+    routes = {cfg.write_model, cfg.brain_model, cfg.translate_model,
+              cfg.translate_fallback_model, cfg.judge_model,
               cfg.judge_fallback_model, cfg.fallback_text_model, *thinking_models()}
     assert not [r for r in routes if "qwen3.8" in r or r.startswith(OLD_UNC)]
 
@@ -134,8 +139,10 @@ def test_a_long_route_waits_as_long_as_the_proxy_and_is_not_retried():
     assert request_timeout_for(DS) < LONG_MIN_TIMEOUT_S
 
 
-# ── Translation runs on the long twin and says so ────────────────────────────
-def test_translation_calls_the_translate_model_and_falls_back_to_the_stock_writer_net(monkeypatch):
+# ── An env-pinned DeepSeek translator still gets DeepSeek's contract ─────────
+def test_a_deepseek_translate_model_gets_its_floor_and_the_translators_net(monkeypatch):
+    # TRANSLATE_MODEL=<DeepSeek -long> in the env is still a valid override; it takes
+    # DeepSeek's max_tokens floor and falls back to the translator's own net.
     from content_pipeline.generate import translate, writer
 
     monkeypatch.setattr(writer.content_cfg, "translate_model", DS_LONG)
@@ -156,7 +163,7 @@ def test_translation_calls_the_translate_model_and_falls_back_to_the_stock_write
 
     monkeypatch.setattr(litellm_mod, "get_litellm_llm", _factory)
     assert translate._default_translate("p") == "hallo"
-    assert [m for m, _ in calls] == [DS_LONG, writer.content_cfg.fallback_text_model]
+    assert [m for m, _ in calls] == [DS_LONG, writer.content_cfg.translate_fallback_model]
     assert calls[0][1]["max_tokens"] >= DEEPSEEK_MIN_MAX_TOKENS
 
 

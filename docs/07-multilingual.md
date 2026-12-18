@@ -12,6 +12,14 @@ language is a **faithful translation of the *compiled* English edition** — a
 marker-delimited plain-text pass over the prose (`generate/translate.py`, using
 `writer._default_generate_text` for the local-first / cross-box call).
 
+> **2026-12-18: translations moved back to the DGX Qwen4.** The translator is
+> `dgx/vllm/qwen4-35b-a3b-nvfp4-low-long` (`TRANSLATE_MODEL`), falling back once to the M3's
+> `m3/llamacpp/qwen4-35b-a3b-q8kxl-low-long` (`TRANSLATE_FALLBACK_MODEL`, the other box). On the
+> abliterated DeepSeek's `-long` twin each language took 19-40 min, one at a time, and the
+> 2026-12-18 run hit its 3 h cap with only de and es translated; DeepSeek's multilingual
+> quality was never evaluated. Qwen4's Chinese-word leak (QwenLM/Qwen4#15) is flagged per
+> translation by `cli._flag_translation_leaks`.
+
 > **Not JSON, and deliberately so.** This used to send a JSON block and ask for
 > translated JSON back, which makes the model hand-escape every string value. It gets
 > that wrong on ordinary newspaper prose — 6 of 10 sampled editions shipped a field with
@@ -181,11 +189,13 @@ A multilingual run is *long* — English plus five translations plus narration i
 back-to-back model calls, so a single blip used to be expensive. `writer._default_generate` now
 wraps generation in `run_with_fallback(local=write_model` (M3)`, fallback=FALLBACK_TEXT_MODEL`
 (DGX)`)` — the other way round until 2026-12-09, when the writer moved to the M3 (the
-abliterated Qwen4 then, the abliterated DeepSeek V4.1 Flash since 2026-12-17; translations on its
-`-long` twin, `TRANSLATE_MODEL`): a transient M3 failure **crosses to the DGX** instead of crashing the run, and
+abliterated Qwen4 then, the abliterated DeepSeek V4.1 Flash since 2026-12-17): a transient M3 failure **crosses to the DGX** instead of crashing the run, and
 the published `_text_model` still records which box actually answered (honest attribution).
 Because `translate.py`, the editor's brief, the About page and the podcast banter all route
 through `_default_generate`, they inherit the resilience for free — no extra wiring per caller.
+The translator is the one caller with a net of its own (2026-12-18): its primary is the DGX, so
+it passes `TRANSLATE_FALLBACK_MODEL` (the M3's stock Qwen4 `-low-long`), and its fallback still
+crosses boxes.
 
 Two things about the abliterated writer make that net load-bearing: the proxy gives its route
 **no fallback**, by design, so `FALLBACK_TEXT_MODEL` is its only net; and the route is

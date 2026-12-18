@@ -203,7 +203,8 @@ python -m content_pipeline.agent.cli validate --date 2026-06-05 --check-links
 | `LITELLM_BASE_URL` | The one proxy that fronts the fleet | grazlab proxy |
 | `BRAIN_MODEL` | Research-agent route (needs tool-calling; the abliterated DeepSeek V4.1 Flash, same as the writer) | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` |
 | `WRITE_MODEL` | Prose-writing route (the abliterated DeepSeek V4.1 Flash on the M3) | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` |
-| `TRANSLATE_MODEL` | Translation route (the writer's `-long` twin, 1800 s) | `m3/mlxserve/deepseek-v4.1-flash-1214-unc-long` |
+| `TRANSLATE_MODEL` | Translation route (the stock DGX Qwen4 at low, 1800 s; since 2026-12-18) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low-long` |
+| `TRANSLATE_FALLBACK_MODEL` | The translator's one cross-box fallback (the stock M3 Qwen4) | `m3/llamacpp/qwen4-35b-a3b-q8kxl-low-long` |
 | `IMAGE_MODEL` | Image route for the leads + fun desk | `m3/comfy/qwen-image-2.1` |
 | `IMAGE_FALLBACK_MODEL` | Per-image fallback (shares 2.1's encoder + VAE; no reload) | `m3/comfy/qwen-image-2.1-turbo` |
 | `IMAGE_THUMBNAIL_MODEL` / `IMAGE_THUMBNAIL_FALLBACK_MODEL` | The 10 AI shorts: Turbo first, 2.1 behind | `m3/comfy/qwen-image-2.1-turbo` / `m3/comfy/qwen-image-2.1` |

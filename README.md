@@ -13,10 +13,18 @@
 > It doubles as a hands-on **reference for building with LangChain**
 > (open-source components only — no proprietary SaaS).
 
+> **Update 2026-12-18: translations moved back to the DGX Qwen4** (Graham: "move the
+> translations onto the dgx, I did not investigate if Deepseek had the multi language
+> capability"). On DeepSeek's `-long` twin each language took 19-40 min, one at a time, and the
+> 2026-12-18 run hit its 3 h cap with two of five done. `TRANSLATE_MODEL` is now
+> `dgx/vllm/qwen4-35b-a3b-nvfp4-low-long`, falling back once to the M3's stock Qwen4
+> `m3/llamacpp/qwen4-35b-a3b-q8kxl-low-long` (`TRANSLATE_FALLBACK_MODEL`, the other box). DeepSeek
+> still researches and writes the English edition.
+
 > **Update 2026-12-17 — new writer, new judge (Graham's decision).** Content generation
-> (research, articles, banter, image gags, translations) moved to the **abliterated
+> (research, articles, banter, image gags, and translations until 2026-12-18) moved to the **abliterated
 > DeepSeek V4.1 Flash 1214** on the M3 (`m3/mlxserve/deepseek-v4.1-flash-1214-unc`;
-> translations on its `-long` twin), keyless for now. Validation moved to the stock
+> translations on its `-long` twin until 2026-12-18), keyless for now. Validation moved to the stock
 > **Qwen4-35B-A3B on the DGX** (`dgx/vllm/qwen4-35b-a3b-nvfp4-low`), with the M3's stock Qwen4
 > (`m3/llamacpp/qwen4-35b-a3b-q8kxl-low`) as the judges' fallback. Qwen3.8-27B no longer judges,
 > and the judge is never an abliterated build. The proxy falls the writer back to the DGX
@@ -74,7 +82,7 @@ diffusion model to invent text of its own gets you mush; giving it a string to c
 lettering. Budgets scale with the canvas: twelve words on a hero, eight on the fun desk, five
 on a thumbnail.
 
-**Open-source only:** text generation runs on **DeepSeek V4.1 Flash 1214** (the abliterated build researches, writes and translates on the M3 Ultra's mlx-serve; stock **Qwen4-35B-A3B** NVFP4 on the DGX Spark catches the writer) and
+**Open-source only:** text generation runs on **DeepSeek V4.1 Flash 1214** (the abliterated build researches and writes on the M3 Ultra's mlx-serve; stock **Qwen4-35B-A3B** NVFP4 on the DGX Spark translates (since 2026-12-18) and catches the writer) and
 **Qwen-Image 2.1 + 2.1-Turbo** (images, BF16 via ComfyUI on the M3 Ultra), and the daily **voice clones** on **Qwen3-TTS** (M3 mlx-audio), all via a
 homelab **LiteLLM** proxy (TTS is a direct call — see *Audio & podcast* below);
 orchestration *and the edition judge* are **LangChain `deepagents` + LangGraph** — the
@@ -141,7 +149,7 @@ flowchart TD
     subgraph FLEET["🤖 grazlab local fleet · one LiteLLM proxy, routed by name (TTS is a direct call)"]
         direction TB
         QWEN["Qwen4-35B-A3B stock · DGX Spark<br/>rubric judge + the writer fallback"]:::model
-        WRITEM["DeepSeek V4.1 Flash 1214 abliterated · M3 :8094<br/>research + writing + banter + translations"]:::model
+        WRITEM["DeepSeek V4.1 Flash 1214 abliterated · M3 :8094<br/>research + writing + banter"]:::model
         IMGM["Qwen-Image 2.1 + Turbo · M3 Ultra<br/>images"]:::model
         JUDGEM["Qwen4-35B-A3B stock · M3 llama.cpp<br/>the judges' fallback"]:::model
         TTSM["Qwen3-TTS · M3 mlx-audio<br/>Graham/Tom + parody voice clones"]:::model
@@ -376,7 +384,7 @@ sequenceDiagram
 | Stage | Where | What |
 |------|-------|------|
 | Generate | Conductor `craicgpt_daily_0500` @ 05:00 UTC → `craicgpt_generate_daily` worker on `.75` | deep-agent research → harness writes + images → compile v3 — **English once**; then `translate_paper` → de/es/it/ja/fr (prose only, images shared, not re-judged) |
-| Models | LiteLLM proxy → DGX Spark / M3 Ultra | DeepSeek V4.1 Flash 1214 (abliterated, mlx-serve on the M3: research + writing + translations + banter), stock Qwen4-35B-A3B (NVFP4 on the DGX: the independent rubric judge and the writer's fallback; 8-bit GGUF on the M3: the judges' fallback), Qwen-Image 2.1 + Turbo (images), Qwen3-TTS (voice clones, direct call) |
+| Models | LiteLLM proxy → DGX Spark / M3 Ultra | DeepSeek V4.1 Flash 1214 (abliterated, mlx-serve on the M3: research + writing + banter), stock Qwen4-35B-A3B (NVFP4 on the DGX: the independent rubric judge, the translator since 2026-12-18 and the writer's fallback; 8-bit GGUF on the M3: the judges' fallback), Qwen-Image 2.1 + Turbo (images), Qwen3-TTS (voice clones, direct call) |
 | Judge | **in-pipeline, on `.75`** (last build step) | a `deepagents` `RubricMiddleware` grades the finished edition (harmless / on-brand / attributed) on an **independent** local model (stock Qwen4 on the DGX, distinct from the writer; the M3's stock Qwen4 behind it) and writes `verdict-rubric.json`. **No separate review VMs** — this replaces the retired openclaw + hermes consensus |
 | Narrate | **after the judge, on `.75` / M3** | per-article readings (Graham⇄Tom; parody items in their own voice clones) + the rubric-gated dad↔son podcast + a <180s TL;DR, all bookended by the **80s call-sign jingle** — additive audio written onto the draft (`generate/narration.py`). **Loops every language** (clones reused cross-lingually; a translated edition opens with a spoken "machine-translated by `<model>`" note) |
 | Signal | `s3://…/preview/YYYY/MM/DD/` | `status.json {complete}` + `verdict-rubric.json` |
@@ -514,7 +522,7 @@ write/brain model, image model, S3 bucket, and preview prefix are all overridabl
 
 - **LangChain `deepagents` + LangGraph** (OSS) — planning, subagents, virtual FS,
   and the **`RubricMiddleware`** edition judge.
-- **DeepSeek V4.1 Flash 1214** (abliterated, for research + writing + translations + banter) + **Qwen-Image 2.1 + Turbo** (images) + stock **Qwen4-35B-A3B**
+- **DeepSeek V4.1 Flash 1214** (abliterated, for research + writing + banter; translations on the DGX Qwen4 since 2026-12-18) + **Qwen-Image 2.1 + Turbo** (images) + stock **Qwen4-35B-A3B**
   (the *independent* rubric judge on the DGX, the M3's behind it, and the writer's fallback) via **LiteLLM** on a DGX Spark + M3 Ultra homelab fleet;
   the daily **voice clones** run on **Qwen3-TTS** (M3 mlx-audio, a direct call).
 - **Web search** — **Serper.dev** (Google SERP) powers the agent's `web_search` tool
