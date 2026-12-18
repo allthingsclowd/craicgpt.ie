@@ -211,7 +211,8 @@ generation — one extra LLM pass over the prose, preserving URLs/images/credits
   → `publish._is_local_path` skips re-upload), audio is per-language. New `edition` fields:
   `language`, `available_languages`, `translated_by`.
 - **Flow:** `run` writes the English preview, then translates + publishes a preview per
-  language; `narrate --language <l>` adds per-language audio (the voice clones are reused
+  language (since 2026-12-18 up to `CRAICGPT_TRANSLATE_CONCURRENCY` languages translate at once,
+  default 3; publishing and the log stay in language order, `cli._translate_languages`); `narrate --language <l>` adds per-language audio (the voice clones are reused
   cross-lingually; the podcast/TL;DR open with a spoken "machine-translated by `<model>`"
   note); the gate promotes English live, then **all other languages on the single English
   verdict** (`_publish_translations_live` — additive + isolated; a language failing never
@@ -600,6 +601,7 @@ catalog). On the host they live in `/etc/craicgpt.env`. Key ones:
 | `ENABLE_NARRATION` | No | `true` |
 | `CRAICGPT_LANGUAGES` (multi-lingual: the daily set) | No | `en,de,es,it,ja,fr` |
 | `CRAICGPT_SOURCE_LANGUAGE` (always generated natively; the rest are translations) | No | `en` |
+| `CRAICGPT_TRANSLATE_CONCURRENCY` (languages translated at once, in `run` and a remove-and-publish re-translation) | No | `3`, clamped to 1..6; `1` = one language after another. Only the translate call runs in parallel; validation, leak check, publish and log stay in language order. Measured 2026-12-18: see PR "translate the languages in parallel" |
 | `FALLBACK_TEXT_MODEL` (local cross-box; the writer's fallback) | No | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (stock Qwen4, 2026-12-09; MUST accept `response_format: json_schema` — the 3.6 route stalls, it does not error). Since 2026-12-17 the same route as the judge |
 | `LLM_THINKING_MODELS` (routes that think; all others send `enable_thinking: false`) | No | every Qwen4 and DeepSeek name: `dgx/vllm/qwen4-35b-a3b-nvfp4`, `m3/llamacpp/qwen4-35b-a3b-q8kxl`, each bare, `-high` and `-low`, each with its `-long` twin; `m3/mlxserve/deepseek-v4.1-flash-1214-unc` bare and `-long` (it pins no level, so it is asked for `low`). The level follows the route name (`-high` / `-low`; a bare name gets `low`) — `providers/litellm.thinking_policy`; `""` = none. A thinking route also gets +2048 `max_tokens` and a ≥360 s client timeout, so a route missing from this list loses both (DeepSeek keeps its 32,768 `max_tokens` floor either way) |
 | `SERPER_API_KEY` | Yes (web_search) | — |

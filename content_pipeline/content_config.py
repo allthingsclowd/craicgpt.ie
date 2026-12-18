@@ -41,6 +41,16 @@ _STOCK_QWEN4_LOW_LONG = f"{_STOCK_QWEN4_LOW}-long"
 _STOCK_QWEN4_M3_LOW_LONG = f"{_STOCK_QWEN4_M3_LOW}-long"
 
 
+def _clamped_int(name: str, default: int, low: int, high: int) -> int:
+    """An integer env setting clamped to ``low..high``; unset or not a whole number gives
+    ``default``."""
+    try:
+        value = int(os.getenv(name, "").strip())
+    except ValueError:
+        return default
+    return max(low, min(high, value))
+
+
 # A real browser User-Agent. Searching / fetching / validating links from a bot
 # UA ("CraicGPT/1.0") gets blocked or 429'd from the datacenter IP; present as a
 # normal browser instead. (The 2026-06-04 hallucination traced back to 429s.)
@@ -424,6 +434,16 @@ class ContentConfig:
     )
     source_language: str = field(
         default_factory=lambda: os.getenv("CRAICGPT_SOURCE_LANGUAGE", "en")
+    )
+    # How many languages TRANSLATE AT ONCE (cmd_run, and a remove-and-publish
+    # re-translation). TUTORIAL: the translator (the stock Qwen4 on the DGX since
+    # 2026-12-18) runs on vLLM with 16 sequences, so one language at a time (~8 min each)
+    # leaves the box mostly idle. Only the translate call runs in the pool; validation,
+    # the leak check, publishing and the log stay in language order on the calling thread.
+    # Default 3, clamped to 1..6 (six = every language at once); 1 = the old sequential
+    # loop. A value that is not a whole number means the default.
+    translate_concurrency: int = field(
+        default_factory=lambda: _clamped_int("CRAICGPT_TRANSLATE_CONCURRENCY", 3, 1, 6)
     )
 
     # ── Narration / audio (per-article readings + the daily dad↔son podcast) ──
