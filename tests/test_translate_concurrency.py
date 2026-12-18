@@ -3,11 +3,7 @@
 Since 2026-12-18 the translator is the stock Qwen4 on the DGX (`-low-long`), about 8 min a
 language one at a time, five languages a morning. vLLM on the DGX runs 16 sequences, so
 `CRAICGPT_TRANSLATE_CONCURRENCY` (default 3, clamped to 1..6) languages translate at once;
-1 is the old sequential loop. Only the translate call runs in the pool: validation, the
-leak check, publishing, the draft file and the printed lines stay in language order on the
-calling thread, so no S3 client and no shared dict is touched from two threads, and the log
-reads the same whatever order the languages finish in. One language failing still never
-sinks the others.
+1 is one at a time. The design is in `cli._translate_languages`.
 """
 
 import argparse
