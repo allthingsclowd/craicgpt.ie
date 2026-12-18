@@ -38,8 +38,8 @@ different model? Change the string. That's the whole multi-provider story.
 
 | Box | Role | Example routes |
 |-----|------|----------------|
-| **DGX Spark** | The **independent rubric judge** and the writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
-| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated DeepSeek V4.1 Flash) + images + the judges' fallback + **TTS voice clones** | `m3/mlxserve/deepseek-v4.1-flash-1214-unc` (+ `-long` for translations), `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low`, `Qwen3-TTS` (mlx-audio) |
+| **DGX Spark** | The **independent rubric judge**, the **translator** (since 2026-12-18) and the writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (+ `-long` for translations) (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
+| **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated DeepSeek V4.1 Flash) + images + the judges' fallback + **TTS voice clones** | `m3/mlxserve/deepseek-v4.1-flash-1214-unc`, `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` (+ `-long`, the translator's fallback), `Qwen3-TTS` (mlx-audio) |
 | **Fallback** | Local (the proxy has **no** frontier route): the writer crosses to the stock Qwen4 on the DGX, the judge to the stock Qwen4 on the M3 | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` (judges) |
 
 Route names come from the fleet catalog (`grazlab-llm-fleet` repo, `catalog/models.yaml`).
@@ -57,7 +57,8 @@ The config picks a route per *role* (override any with an env var):
 # content_pipeline/content_config.py
 brain_model         = os.getenv("BRAIN_MODEL",        "m3/mlxserve/deepseek-v4.1-flash-1214-unc")  # research agent loop (abliterated DeepSeek)
 write_model         = os.getenv("WRITE_MODEL",        "m3/mlxserve/deepseek-v4.1-flash-1214-unc")  # article prose (abliterated DeepSeek)
-translate_model     = os.getenv("TRANSLATE_MODEL",    "m3/mlxserve/deepseek-v4.1-flash-1214-unc-long")  # translations, 1800 s
+translate_model     = os.getenv("TRANSLATE_MODEL",    "dgx/vllm/qwen4-35b-a3b-nvfp4-low-long")  # translations, 1800 s (since 2026-12-18)
+translate_fallback_model = os.getenv("TRANSLATE_FALLBACK_MODEL", "m3/llamacpp/qwen4-35b-a3b-q8kxl-low-long")  # its cross-box net
 image_model         = os.getenv("IMAGE_MODEL",        "m3/comfy/qwen-image-2.1")               # illustrations (leads + fun)
 image_thumbnail_model = os.getenv("IMAGE_THUMBNAIL_MODEL", "m3/comfy/qwen-image-2.1-turbo")  # the 10 shorts
 fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-nvfp4-low")   # the writer's cross-box fallback
@@ -75,8 +76,11 @@ fallback_text_model = os.getenv("FALLBACK_TEXT_MODEL", "dgx/vllm/qwen4-35b-a3b-n
   card says lower effort fails more often in multi-turn agentic work; `-high` is several times
   slower per turn, and the research budget has not been re-measured at it).
 - **write** produces the prose: since 2026-12-17 the abliterated DeepSeek V4.1 Flash 1214
-  (refusals removed) on the M3, behind mlx-serve; translations run on its `-long` twin
-  (`TRANSLATE_MODEL`, the proxy's 1800 s envelope). Its cross-box fallback is stock Qwen4 on
+  (refusals removed) on the M3, behind mlx-serve. Translations ran on its `-long` twin until
+  2026-12-18, when they moved back to the stock DGX Qwen4 `-low-long` (`TRANSLATE_MODEL`, the
+  proxy's 1800 s envelope; 19-40 min a language on DeepSeek, and its multilingual quality was
+  never measured), falling back to the M3's stock Qwen4 `-low-long`
+  (`TRANSLATE_FALLBACK_MODEL`). The writer's cross-box fallback is stock Qwen4 on
   the DGX (the writer until 2026-12-09, and since 2026-12-17 also the judge),
   which handles the small structured calls well — and, crucially, accepts `response_format: json_schema`
   (the older 3.6 route *stalls* on a schema rather than erroring, which is worse than failing).
@@ -165,7 +169,8 @@ LITELLM_API_KEY=sk-no-key-required
 
 BRAIN_MODEL=m3/mlxserve/deepseek-v4.1-flash-1214-unc   # agent loop; the abliterated DeepSeek, same as the writer
 WRITE_MODEL=m3/mlxserve/deepseek-v4.1-flash-1214-unc   # the abliterated DeepSeek
-TRANSLATE_MODEL=m3/mlxserve/deepseek-v4.1-flash-1214-unc-long   # translations
+TRANSLATE_MODEL=dgx/vllm/qwen4-35b-a3b-nvfp4-low-long   # translations (since 2026-12-18)
+TRANSLATE_FALLBACK_MODEL=m3/llamacpp/qwen4-35b-a3b-q8kxl-low-long   # their cross-box net
 IMAGE_MODEL=m3/comfy/qwen-image-2.1
 IMAGE_FALLBACK_MODEL=m3/comfy/qwen-image-2.1-turbo
 IMAGE_THUMBNAIL_MODEL=m3/comfy/qwen-image-2.1-turbo

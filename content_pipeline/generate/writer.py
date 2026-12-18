@@ -194,7 +194,8 @@ def _schema_bound(gen: "Generate", schema: dict) -> "Generate":
 
 
 def _default_generate_text(prompt: str, *, max_tokens: int = 8000,
-                           model: Optional[str] = None) -> str:
+                           model: Optional[str] = None,
+                           fallback_model: Optional[str] = None) -> str:
     """Plain chat completion returning RAW TEXT — no JSON parsing, no re-sampling.
 
     The translator needs this: asking a model to hand-escape prose into JSON is what
@@ -205,8 +206,9 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000,
     :func:`_default_generate` would be meaningless here and is deliberately absent.
 
     ``model`` is the primary route (default ``write_model``; the translator passes
-    ``translate_model``, the writer's ``-long`` twin). The fallback is always
-    ``fallback_text_model``.
+    ``translate_model``). ``fallback_model`` is the one fallback (default
+    ``fallback_text_model``; the translator passes ``translate_fallback_model``, the
+    other box from its DGX primary).
     """
     from content_pipeline.providers.litellm import (
         get_litellm_llm, run_with_fallback, thinking_policy)
@@ -227,7 +229,7 @@ def _default_generate_text(prompt: str, *, max_tokens: int = 8000,
 
     result = run_with_fallback(
         _try, local_model=model or content_cfg.write_model,
-        fallback_model=content_cfg.fallback_text_model)
+        fallback_model=fallback_model or content_cfg.fallback_text_model)
     if result.fell_back:
         logger.warning("[writer] text call fell back to %s (primary failed: %s)",
                        result.model_used, result.error)
