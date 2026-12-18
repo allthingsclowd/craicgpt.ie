@@ -20,7 +20,8 @@ import logging
 import os
 import sys
 from datetime import datetime, timezone
-from typing import Optional
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Iterable, Iterator, Optional
 
 from content_pipeline.content_config import content_cfg
 
@@ -284,19 +285,21 @@ def cmd_run(args) -> int:
         #    images (already absolute CDN URLs → publish skips re-uploading them). Each
         #    is staged locally so the narrate step + gate can promote it. Best-effort per
         #    language — a failure drops that language for the day; English still stands.
+        #    The translations run in parallel; everything below stays on this thread, in
+        #    language order (_translate_languages).
         from content_pipeline.agent import review as _review
         from content_pipeline.generate.translate import (
             MIN_TRANSLATION_COVERAGE,
-            translate_paper,
             translation_coverage,
         )
 
         degraded: dict[str, str] = {}   # lang → what went wrong, surfaced at the end
-        for lang in content_cfg.languages:
-            if lang == content_cfg.source_language:
-                continue
+        targets = [lang for lang in content_cfg.languages
+                   if lang != content_cfg.source_language]
+        # preview carries the absolute English image URLs
+        for lang, pending in _translate_languages(preview, targets):
             try:
-                translated = translate_paper(preview, lang)   # preview carries abs English URLs
+                translated = pending.result()
                 vres = _review.validate_paper(translated)
                 if not vres.get("valid"):
                     logging.warning("[cli] %s translation structurally invalid — skipped: %s",
@@ -332,6 +335,37 @@ def cmd_run(args) -> int:
         if degraded:
             _notify_safe("translation_degraded", date_iso, degraded=degraded, vid=vid)
     return 0
+
+
+def _translate_languages(source: dict, languages: list[str]) -> Iterator[tuple[str, Future]]:
+    """Start translating ``source`` into each of ``languages``, up to
+    ``content_cfg.translate_concurrency`` at once (CRAICGPT_TRANSLATE_CONCURRENCY, default 3,
+    since 2026-12-18), and yield ``(lang, future)`` in the order given. The caller calls
+    ``future.result()`` inside its own per-language ``try``, so one language failing never
+    sinks the others.
+
+    TUTORIAL: only the slow LLM call runs in the thread pool. The caller does everything
+    else (validate, leak check, publish, write the draft, print) on its own thread as each
+    language's turn comes, so no S3 client and no shared dict is touched from two threads
+    and the output reads the same whatever order the languages finish in: no lock needed.
+    Every language is submitted up front, so with concurrency 1 the next language
+    translates while the caller publishes the last one (one LLM call at a time, as
+    before). If the caller stops early (an exception, an interrupt, a ``break``), the
+    languages still queued are cancelled rather than translated (~8 min each)."""
+    from content_pipeline.generate import translate
+
+    if not languages:
+        return
+    workers = max(1, min(len(languages), content_cfg.translate_concurrency))
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="translate")
+    try:
+        futures = [(lang, pool.submit(translate.translate_paper, source, lang))
+                   for lang in languages]
+        yield from futures
+    finally:
+        # Normal end: every future is done and this returns at once. Early end: drop the
+        # queued languages; one already running finishes in its thread, unwaited.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _flag_translation_leaks(translated: dict, lang: str, degraded: dict[str, str]) -> None:
@@ -508,13 +542,16 @@ def _publish_translations_live(date_iso: str, *, retranslate_from: Optional[dict
     checked or reported again."""
     out: dict = {}
     degraded: dict[str, str] = {}   # lang → its leak note, for one translation_degraded event
-    for lang in content_cfg.languages:
-        if lang == content_cfg.source_language:
-            continue
+    targets = [lang for lang in content_cfg.languages if lang != content_cfg.source_language]
+    # A re-translation runs in parallel (_translate_languages); the leak check and the
+    # publish stay here, in language order.
+    pending: Iterable[tuple[str, Optional[Future]]] = (
+        _translate_languages(retranslate_from, targets) if retranslate_from is not None
+        else ((lang, None) for lang in targets))
+    for lang, future in pending:
         try:
-            if retranslate_from is not None:
-                from content_pipeline.generate.translate import translate_paper
-                paper = translate_paper(retranslate_from, lang)
+            if future is not None:
+                paper = future.result()
                 _flag_translation_leaks(paper, lang, degraded)
             else:
                 paper = _load_draft(date_iso, lang)   # narrated local draft, else preview S3 copy

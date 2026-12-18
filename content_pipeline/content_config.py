@@ -22,6 +22,7 @@ All values are environment-driven (12-factor). Defaults match the current
 grazlab catalog so a bare ``source .env`` Just Works on the homelab.
 """
 
+import logging
 import os
 from dataclasses import dataclass, field
 
@@ -39,6 +40,21 @@ _DEEPSEEK_WRITER = "m3/mlxserve/deepseek-v4.1-flash-1214-unc"
 # proxy's 1800 s `-long` envelope, the DGX first, then the M3.
 _STOCK_QWEN4_LOW_LONG = f"{_STOCK_QWEN4_LOW}-long"
 _STOCK_QWEN4_M3_LOW_LONG = f"{_STOCK_QWEN4_M3_LOW}-long"
+
+
+def _clamped_int(name: str, default: int, low: int, high: int) -> int:
+    """An integer env setting clamped to ``low..high``; unset or not a whole number gives
+    ``default``."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logging.getLogger(__name__).warning(
+            "[config] %s is not a whole number; using the default %s", name, default)
+        return default
+    return max(low, min(high, value))
 
 
 # A real browser User-Agent. Searching / fetching / validating links from a bot
@@ -424,6 +440,14 @@ class ContentConfig:
     )
     source_language: str = field(
         default_factory=lambda: os.getenv("CRAICGPT_SOURCE_LANGUAGE", "en")
+    )
+    # How many languages TRANSLATE AT ONCE (cmd_run, and a remove-and-publish
+    # re-translation; how: cli._translate_languages). The DGX translator runs 16 vLLM
+    # sequences and took ~8 min a language one at a time. Default 3, clamped to 1..6
+    # (the default set translates five); 1 = one language at a time. A value that is not
+    # a whole number logs a warning and means the default.
+    translate_concurrency: int = field(
+        default_factory=lambda: _clamped_int("CRAICGPT_TRANSLATE_CONCURRENCY", 3, 1, 6)
     )
 
     # ── Narration / audio (per-article readings + the daily dad↔son podcast) ──

@@ -29,6 +29,13 @@ marker-delimited plain-text pass over the prose (`generate/translate.py`, using
 > prose — silent corruption. The identical contract froze thegeekwiththepeak's it/ja
 > editions for 22 days. With markers (`===T0===`) the model escapes nothing.
 
+**In parallel (2026-12-18).** The languages translate up to `CRAICGPT_TRANSLATE_CONCURRENCY`
+at once (default 3, clamped to 1..6; 1 is one after another): the DGX's vLLM runs 16
+sequences, and one language at a time took ~8 min each. `cli._translate_languages` runs ONLY
+the translate call in a thread pool and hands the results back in language order, so the
+validation, leak check, S3 publish, draft file and log lines stay on one thread and read the
+same whatever finishes first. One language failing still never sinks the others.
+
 Why not generate each language natively from the sources? Cost (5× the agentic
 research + judgement) and authenticity (the parody personas are Irish/UK figures that
 don't re-cast). Translation keeps one voice, one set of facts, one approval.
