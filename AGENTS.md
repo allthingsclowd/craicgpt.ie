@@ -477,8 +477,9 @@ What the DeepSeek route takes (fleet research #319, `docs/research/dsv41-reasoni
 - Smoke test 2026-12-17, direct to `:8094` at `low`: a `json_schema` article in 6.5 s (153
   reasoning tokens), two structured `web_search` tool calls in 2.5 s.
 
-The stock names are the way back: one env line each (`WRITE_MODEL=` / `BRAIN_MODEL=` /
-`TRANSLATE_MODEL` is already the stock DGX Qwen4 `-low-long` since 2026-12-18).
+The stock names are the way back: one env line each (`WRITE_MODEL=` / `BRAIN_MODEL=`
+`dgx/vllm/qwen4-35b-a3b-nvfp4-low`). The translator is already the stock DGX Qwen4 (`-low-long`)
+since 2026-12-18.
 
 Qwen4-35B-A3B is the fleet's primary on both boxes since 2026-12-05. Source of truth: the
 fleet catalog (`catalog/models.yaml` in `grazlab-llm-fleet`) and the model card,

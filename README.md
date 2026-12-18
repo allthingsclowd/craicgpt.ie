@@ -82,7 +82,7 @@ diffusion model to invent text of its own gets you mush; giving it a string to c
 lettering. Budgets scale with the canvas: twelve words on a hero, eight on the fun desk, five
 on a thumbnail.
 
-**Open-source only:** text generation runs on **DeepSeek V4.1 Flash 1214** (the abliterated build researches and writes on the M3 Ultra's mlx-serve; stock **Qwen4-35B-A3B** NVFP4 on the DGX Spark translates (since 2026-12-18), catches the writer) and
+**Open-source only:** text generation runs on **DeepSeek V4.1 Flash 1214** (the abliterated build researches and writes on the M3 Ultra's mlx-serve; stock **Qwen4-35B-A3B** NVFP4 on the DGX Spark translates (since 2026-12-18) and catches the writer) and
 **Qwen-Image 2.1 + 2.1-Turbo** (images, BF16 via ComfyUI on the M3 Ultra), and the daily **voice clones** on **Qwen3-TTS** (M3 mlx-audio), all via a
 homelab **LiteLLM** proxy (TTS is a direct call — see *Audio & podcast* below);
 orchestration *and the edition judge* are **LangChain `deepagents` + LangGraph** — the

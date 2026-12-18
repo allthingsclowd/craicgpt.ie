@@ -38,7 +38,7 @@ different model? Change the string. That's the whole multi-provider story.
 
 | Box | Role | Example routes |
 |-----|------|----------------|
-| **DGX Spark** | The **independent rubric judge**, the **translator** (since 2026-12-18) and the writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (+ `-long` for translations) (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope) |
+| **DGX Spark** | The **independent rubric judge**, the **translator** (since 2026-12-18) and the writer's cross-box fallback (stock Qwen4) | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (Qwen4-35B-A3B; `-high` pins the higher thinking level, `-long` the 1800 s envelope the translations run on) |
 | **M3 Ultra (Mac Studio)** | Research brain + prose (the abliterated DeepSeek V4.1 Flash) + images + the judges' fallback + **TTS voice clones** | `m3/mlxserve/deepseek-v4.1-flash-1214-unc`, `m3/comfy/qwen-image-2.1` (+ `-turbo`), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` (+ `-long`, the translator's fallback), `Qwen3-TTS` (mlx-audio) |
 | **Fallback** | Local (the proxy has **no** frontier route): the writer crosses to the stock Qwen4 on the DGX, the judge to the stock Qwen4 on the M3 | `dgx/vllm/qwen4-35b-a3b-nvfp4-low` (writer), `m3/llamacpp/qwen4-35b-a3b-q8kxl-low` (judges) |
 
